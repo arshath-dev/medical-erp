@@ -1,0 +1,70 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+  
+    // Helper Functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isAdmin() {
+      // Check if the authenticated user's document has role == 'admin'
+      return isAuthenticated() && 
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // ── USERS COLLECTION ──
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      // Allow users to create their own initial profile (for seeding), or admins to write
+      allow create: if isOwner(userId) || isAdmin();
+      allow update, delete: if isAdmin();
+    }
+    
+    // ── EMPLOYEE PAYROLL COLLECTION ──
+    // Employees can only read their OWN payroll doc (by document ID match).
+    // Admins can read/write all.
+    match /employeePayroll/{employeeId} {
+      allow read: if isAdmin() || isOwner(employeeId);
+      allow write: if isAdmin();
+    }
+
+    // ── PRODUCTS COLLECTION ──
+    match /products/{productId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // ── HOSPITALS COLLECTION ──
+    match /hospitals/{hospitalId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ── ORDERS COLLECTION (AND SUBCOLLECTIONS) ──
+    // The wildcard {document=**} applies the rule to orders and ALL subcollections like orderItems, statusHistory
+    match /orders/{document=**} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ── INVOICES COLLECTION ──
+    match /invoices/{invoiceId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ── MONTHLY REPORTS COLLECTION ──
+    // Admins can read all. Employees can read their own reports.
+    // NOTE: For employee queries (where employeeId == uid), the rule checks each doc individually.
+    // This works correctly when the query filters by employeeId.
+    match /monthlyReports/{reportId} {
+      allow read: if isAdmin() || 
+                  (isAuthenticated() && resource.data.employeeId == request.auth.uid);
+      allow write: if isAdmin();
+    }
+  }
+}
