@@ -67,7 +67,10 @@ export interface InvoiceData {
 }
 
 function formatCurrency(amount: number): string {
-  return `₹${amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  // jsPDF's default helvetica font does not support the ₹ symbol (U+20B9)
+  // and will render it as a garbled character (often looking like a '1' or box).
+  // Using 'Rs.' instead which works natively in all base PDF fonts.
+  return `Rs. ${amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 export function generateInvoicePDF(data: InvoiceData): jsPDF {
@@ -113,13 +116,6 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
   // Invoice meta on right side
   const metaX = pageWidth - margin;
   let metaY = y - 12;
-
-  doc.setFontSize(9);
-  doc.setTextColor(...COLORS.textMuted);
-  doc.text("Invoice No.", metaX - 50, metaY);
-  doc.setFont("helvetica", "bold");
-  doc.setTextColor(...COLORS.textPrimary);
-  doc.text(data.invoiceNumber, metaX, metaY, { align: "right" });
 
   metaY += 5;
   doc.setFont("helvetica", "normal");
@@ -185,7 +181,9 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
   doc.text("Order ID", col2X + 6, y + 11);
   doc.setTextColor(...COLORS.textPrimary);
   doc.setFont("helvetica", "bold");
-  doc.text(data.orderId, col2X + 40, y + 11);
+  doc.setFontSize(8.5);
+  const displayOrderId = data.orderId.length > 20 ? data.orderId.substring(0, 8).toUpperCase() : data.orderId;
+  doc.text(displayOrderId, col2X + 40, y + 11);
 
   doc.setFont("helvetica", "normal");
   doc.setTextColor(...COLORS.textMuted);
@@ -251,10 +249,10 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
     columnStyles: {
       0: { halign: "center", cellWidth: 10 },
       1: { cellWidth: "auto" },
-      2: { halign: "center", cellWidth: 15 },
-      3: { halign: "right", cellWidth: 30 },
-      4: { halign: "right", cellWidth: 30 },
-      5: { halign: "right", cellWidth: 35 },
+      2: { halign: "center", cellWidth: 20 }, // Qty
+      3: { halign: "right", cellWidth: 28 }, // Base Value
+      4: { halign: "right", cellWidth: 28 }, // GST
+      5: { halign: "right", cellWidth: 32 }, // Total
     },
     alternateRowStyles: {
       fillColor: COLORS.bgLight,
@@ -324,17 +322,7 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
   doc.text("Payment is due within 15 days. Please include the invoice number in your payment reference.", margin, footerY + 5);
   doc.text("For queries, contact billing@skandhainfix.com or call +91 124 456 7890.", margin, footerY + 10);
 
-  // Signature section on right
-  const sigX = pageWidth - margin - 50;
-  doc.setDrawColor(...COLORS.textMuted);
-  doc.setLineWidth(0.4);
-  doc.line(sigX, footerY + 14, sigX + 50, footerY + 14);
-  doc.setFontSize(8);
-  doc.setTextColor(...COLORS.textSecondary);
-  doc.text("Authorized Signatory", sigX + 8, footerY + 19);
-  doc.setFontSize(7);
-  doc.setTextColor(...COLORS.textMuted);
-  doc.text("Skandha Infix Pvt. Ltd.", sigX + 9, footerY + 23);
+  // Signature section removed as requested
 
   // Bottom brand bar
   doc.setFillColor(...COLORS.primary);

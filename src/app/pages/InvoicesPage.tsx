@@ -3,7 +3,7 @@ import { Search, Filter, Download, FileText, ExternalLink, Share2, Eye, Loader2,
 import { StatusBadge } from "../components/shared/StatusBadge";
 import { AppButton } from "../components/shared/AppButton";
 import { InvoicePreviewModal } from "../components/shared/InvoicePreviewModal";
-import { downloadInvoice, openInvoiceInNewTab, shareInvoice } from "../components/shared/InvoicePDF";
+import { downloadInvoice, openInvoiceInNewTab } from "../components/shared/InvoicePDF";
 import type { InvoiceData } from "../components/shared/InvoicePDF";
 import { motion } from "motion/react";
 import { useAuth } from "../context/AuthContext";
@@ -75,9 +75,7 @@ export function InvoicesPage() {
     setDownloadingId(null);
   }, []);
 
-  const handleQuickShare = useCallback(async (invoice: Invoice) => {
-    await shareInvoice(buildInvoiceData(invoice));
-  }, []);
+
 
   const handleQuickOpen = useCallback((invoice: Invoice) => {
     openInvoiceInNewTab(buildInvoiceData(invoice));
@@ -210,13 +208,6 @@ export function InvoicesPage() {
                             title="Open in New Tab"
                           >
                             <ExternalLink className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => handleQuickShare(inv)}
-                            className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-primary-soft text-text-muted hover:text-primary transition-colors cursor-pointer"
-                            title="Share Invoice"
-                          >
-                            <Share2 className="w-4 h-4" />
                           </button>
                         </div>
                       </td>
