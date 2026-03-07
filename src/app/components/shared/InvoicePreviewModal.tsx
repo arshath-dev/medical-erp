@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { X, Download, ExternalLink, Share2, Loader2 } from "lucide-react";
+import { X, Download, ExternalLink, Share2, Loader2, FileText } from "lucide-react";
 import { AppButton } from "./AppButton";
 import type { InvoiceData } from "./InvoicePDF";
 import { generateInvoicePDF, downloadInvoice, openInvoiceInNewTab, shareInvoice } from "./InvoicePDF";
@@ -102,7 +102,7 @@ export function InvoicePreviewModal({ open, onClose, invoiceData, loading = fals
             </div>
 
             {/* Preview Area */}
-            <div className="flex-1 overflow-hidden bg-muted/50 p-4 min-h-0">
+            <div className="flex-1 overflow-hidden bg-muted/50 p-4 min-h-0 relative">
               {loading ? (
                 <div className="flex flex-col items-center justify-center h-full gap-3">
                   <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center">
@@ -111,11 +111,32 @@ export function InvoicePreviewModal({ open, onClose, invoiceData, loading = fals
                   <p className="text-[14px] text-text-muted">Generating invoice...</p>
                 </div>
               ) : previewUrl ? (
-                <iframe
-                  src={previewUrl}
-                  className="w-full h-full rounded-lg border border-border bg-white"
-                  title="Invoice Preview"
-                />
+                <>
+                  {/* Desktop Iframe Viewer */}
+                  <iframe
+                    src={previewUrl}
+                    className="hidden md:block w-full h-full rounded-lg border border-border bg-white"
+                    title="Invoice Preview"
+                  />
+                  {/* Mobile Fallback UI (Since mobile browsers don't support PDF iframes) */}
+                  <div className="md:hidden flex flex-col items-center justify-center h-full gap-4 text-center px-4">
+                    <div className="w-16 h-16 rounded-2xl bg-primary-soft flex items-center justify-center">
+                      <FileText className="w-8 h-8 text-primary" />
+                    </div>
+                    <div>
+                      <h4 className="text-text-primary font-medium text-[16px]">Ready to View</h4>
+                      <p className="text-[14px] text-text-muted mt-1 max-w-xs">
+                        Mobile browsers don't support inline PDF previews. Please open or download the invoice to view it.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3 mt-2">
+                      <AppButton variant="outline" onClick={handleOpenTab}>
+                        <ExternalLink className="w-4 h-4" />
+                        Open PDF
+                      </AppButton>
+                    </div>
+                  </div>
+                </>
               ) : (
                 <div className="flex flex-col items-center justify-center h-full gap-2">
                   <p className="text-[14px] text-text-muted">Unable to generate preview</p>
