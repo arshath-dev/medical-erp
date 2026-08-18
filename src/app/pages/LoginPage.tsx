@@ -4,15 +4,18 @@ import { Activity, Eye, EyeOff, AlertCircle } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { AppButton } from "../components/shared/AppButton";
 import { AppInput } from "../components/shared/AppInput";
-import { Link, Navigate, useNavigate } from "react-router";
+import { Link, Navigate } from "react-router";
 
 export function LoginPage() {
-  const { login, isAuthenticated, authError } = useAuth();
-  const navigate = useNavigate();
+  const { login, isAuthenticated, loading, authError } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  // While Firebase is resolving the persisted session, show nothing
+  // to avoid a flash of the login form before redirecting
+  if (loading) return null;
 
   if (isAuthenticated) {
     return <Navigate to="/" replace />;
@@ -24,7 +27,7 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       await login(email, password);
-      navigate("/");
+      // Navigation handled automatically by isAuthenticated → <Navigate />
     } catch {
       // authError is set inside login()
     } finally {

@@ -52,6 +52,16 @@ export function CreateOrderPage() {
 
   const handleSubmit = async () => {
     if (!hospitalId || validLines.length === 0) { toast.error("Select a hospital and at least one product."); return; }
+
+    // Validate stock
+    for (const l of validLines) {
+        const product = getProduct(l.productId);
+        if (product && l.quantity > product.stock) {
+            toast.error(`Quantity for ${product.name} exceeds available stock (${product.stock}).`);
+            return;
+        }
+    }
+
     setSubmitting(true);
     try {
       const orderLines = validLines.map((l) => {
@@ -130,8 +140,16 @@ export function CreateOrderPage() {
 
                   {/* Quantity */}
                   <div className="w-full sm:w-auto">
-                    <label className="text-[12px] text-text-muted sm:hidden mb-1 block">Qty</label>
-                    <input type="number" min={1} value={line.quantity} onChange={(e) => updateLine(idx, "quantity", parseInt(e.target.value) || 1)} className="w-full px-3 py-2.5 rounded-xl border border-border bg-card text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all text-center" />
+                    <div className="flex items-center justify-between sm:block">
+                      <label className="text-[12px] text-text-muted sm:hidden mb-1 block">Qty</label>
+                      {product && (
+                        <span className="text-[11px] text-text-muted sm:hidden mb-1 block">Avail: {product.stock}</span>
+                      )}
+                    </div>
+                    <input type="number" min={1} max={product?.stock || undefined} value={line.quantity} onChange={(e) => updateLine(idx, "quantity", parseInt(e.target.value) || 1)} className={`w-full px-3 py-2.5 rounded-xl border bg-card text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all text-center ${product && line.quantity > product.stock ? "border-destructive text-destructive" : "border-border"}`} />
+                    {product && (
+                      <p className="hidden sm:block text-[11px] text-text-muted mt-1 text-center">Avail: {product.stock}</p>
+                    )}
                   </div>
 
                   {/* Selling Price */}

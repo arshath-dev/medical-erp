@@ -1,34 +1,9 @@
 /**
  * InvoicePDF - Professional PDF Invoice Generator for Skandha Infix
- * Uses jsPDF + jspdf-autotable for clean, enterprise-grade A4 invoices.
- *
- * Why jsPDF over @react-pdf/renderer:
- * - Direct control over pixel-perfect layout positioning
- * - Better multi-page support via autotable
- * - Lightweight blob generation for download & share
- * - No React rendering overhead — pure JS generation
+ * Redesigned to exactly match the SKANDA-INFIX GST Invoice template.
  */
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-
-// ── Brand Colors (from design system, no raw hex in business logic) ──
-const COLORS = {
-  primary: [14, 165, 164] as [number, number, number],       // #0EA5A4
-  primaryDark: [8, 145, 178] as [number, number, number],    // #0891B2
-  textPrimary: [15, 23, 42] as [number, number, number],     // #0F172A
-  textSecondary: [51, 65, 85] as [number, number, number],   // #334155
-  textMuted: [100, 116, 139] as [number, number, number],    // #64748B
-  border: [226, 232, 240] as [number, number, number],       // #E2E8F0
-  bgLight: [248, 250, 252] as [number, number, number],      // #F8FAFC
-  white: [255, 255, 255] as [number, number, number],
-  successBg: [220, 252, 231] as [number, number, number],    // #DCFCE7
-  success: [22, 163, 74] as [number, number, number],        // #16A34A
-  warningBg: [254, 243, 199] as [number, number, number],    // #FEF3C7
-  warning: [217, 119, 6] as [number, number, number],        // #D97706
-  errorBg: [254, 226, 226] as [number, number, number],      // #FEE2E2
-  error: [220, 38, 38] as [number, number, number],          // #DC2626
-  primarySoft: [240, 253, 250] as [number, number, number],  // #F0FDFA
-};
 
 export interface InvoiceProduct {
   name: string;
@@ -38,23 +13,42 @@ export interface InvoiceProduct {
   unitTax?: number;
   gstRate?: number;
   totalPrice: number;
+
+  // Skanda-Infix Specific fields
+  mfr?: string;
+  pack?: string;
+  batchNo?: string;
+  hsn?: string;
+  mrp?: number;
+  free?: number;
+  sgstRate?: number;
+  cgstRate?: number;
+  rate?: number;
+  value?: number;
 }
 
 export interface InvoiceData {
   invoiceNumber: string;
   invoiceDate: string;
   dueDate: string;
-  status: "Paid" | "Unpaid" | "Overdue";
+  status: "Paid" | "Partially Paid" | "Unpaid" | "Overdue";
+  amountPaid?: number;
+  paymentHistory?: { date: string, amount: number, method: string, note: string }[];
 
   // Hospital
   hospitalName: string;
   hospitalContact: string;
   hospitalPhone: string;
   hospitalAddress: string;
+  hospitalGstNo?: string;
+  hospitalState?: string;
 
   // Order
   orderId: string;
   employeeName: string;
+  transport?: string;
+  casesCount?: number;
+  dcNo?: string;
 
   // Products
   products: InvoiceProduct[];
@@ -66,267 +60,303 @@ export interface InvoiceData {
   grandTotal: number;
 }
 
-function formatCurrency(amount: number): string {
-  // jsPDF's default helvetica font does not support the ₹ symbol (U+20B9)
-  // and will render it as a garbled character (often looking like a '1' or box).
-  // Using 'Rs.' instead which works natively in all base PDF fonts.
-  return `Rs. ${amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+function numberToWords(num: number): string {
+  if (num === 0) return "Zero";
+  const a = ['', 'One ', 'Two ', 'Three ', 'Four ', 'Five ', 'Six ', 'Seven ', 'Eight ', 'Nine ', 'Ten ', 'Eleven ', 'Twelve ', 'Thirteen ', 'Fourteen ', 'Fifteen ', 'Sixteen ', 'Seventeen ', 'Eighteen ', 'Nineteen '];
+  const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+  const numStr = Math.floor(Math.abs(num)).toString();
+  if (numStr.length > 9) return 'Amount too large';
+
+  const n = ('000000000' + numStr).slice(-9).match(/^(\d{2})(\d{2})(\d{2})(\d{1})(\d{2})$/);
+  if (!n) return '';
+  let str = '';
+  str += (n[1] !== '00') ? (a[Number(n[1])] || b[Number(n[1][0])] + ' ' + a[Number(n[1][1])]) + 'Crore ' : '';
+  str += (n[2] !== '00') ? (a[Number(n[2])] || b[Number(n[2][0])] + ' ' + a[Number(n[2][1])]) + 'Lakh ' : '';
+  str += (n[3] !== '00') ? (a[Number(n[3])] || b[Number(n[3][0])] + ' ' + a[Number(n[3][1])]) + 'Thousand ' : '';
+  str += (n[4] !== '00') ? (a[Number(n[4])] || b[Number(n[4][0])] + ' ' + a[Number(n[4][1])]) + 'Hundred ' : '';
+  str += (n[5] !== '00') ? ((str !== '') ? 'And ' : '') + (a[Number(n[5])] || b[Number(n[5][0])] + ' ' + a[Number(n[5][1])]) : '';
+  return str.trim();
+}
+
+function formatCurrency(amount: number, noSymbol = false): string {
+  const val = amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return noSymbol ? val : val; // Using no symbol by default for clear tables
 }
 
 export function generateInvoicePDF(data: InvoiceData): jsPDF {
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const margin = 20;
-  const contentWidth = pageWidth - margin * 2;
-  let y = 0;
+  
+  // Set default font to times for serif appearance
+  doc.setFont("times");
 
-  // ── Top Brand Bar ──
-  doc.setFillColor(...COLORS.primary);
-  doc.rect(0, 0, pageWidth, 4, "F");
+  // Basic dimensions
+  const marginX = 10;
+  const contentWidth = 190; // A4 width 210 - (10 * 2)
 
-  y = 16;
-
-  // ── Header Section ──
-  // Company Name
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(22);
-  doc.setTextColor(...COLORS.primary);
-  doc.text("SKANDHA INFIX", margin, y);
-
-  // INVOICE label on right
-  doc.setFontSize(28);
-  doc.setTextColor(...COLORS.textMuted);
-  doc.text("INVOICE", pageWidth - margin, y, { align: "right" });
-
-  y += 8;
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(9);
-  doc.setTextColor(...COLORS.textSecondary);
-  doc.text("Medical Distribution Solutions", margin, y);
-
-  y += 5;
-  doc.setFontSize(8);
-  doc.setTextColor(...COLORS.textMuted);
-  doc.text("Plot No. 42, Sector 18, Gurugram, Haryana 122015", margin, y);
-  y += 4;
-  doc.text("Phone: +91 124 456 7890  |  Email: billing@skandhainfix.com", margin, y);
-  y += 4;
-  doc.text("GSTIN: 06AABCS1234H1ZP  |  www.skandhainfix.com", margin, y);
-
-  // Invoice meta on right side
-  const metaX = pageWidth - margin;
-  let metaY = y - 12;
-
-  metaY += 5;
-  doc.setFont("helvetica", "normal");
-  doc.setTextColor(...COLORS.textMuted);
-  doc.text("Date", metaX - 50, metaY);
-  doc.setTextColor(...COLORS.textPrimary);
-  doc.text(data.invoiceDate, metaX, metaY, { align: "right" });
-
-  metaY += 5;
-  doc.setTextColor(...COLORS.textMuted);
-  doc.text("Due Date", metaX - 50, metaY);
-  doc.setTextColor(...COLORS.textPrimary);
-  doc.text(data.dueDate, metaX, metaY, { align: "right" });
-
-  // ── Divider ──
-  y += 8;
-  doc.setDrawColor(...COLORS.border);
-  doc.setLineWidth(0.5);
-  doc.line(margin, y, pageWidth - margin, y);
-
-  y += 8;
-
-  // ── Bill To & Order Info (two columns) ──
-  const colWidth = contentWidth / 2;
-
-  // Bill To box
-  doc.setFillColor(...COLORS.bgLight);
-  doc.roundedRect(margin, y - 2, colWidth - 5, 36, 2, 2, "F");
-
-  doc.setFontSize(8);
-  doc.setFont("helvetica", "bold");
-  doc.setTextColor(...COLORS.primary);
-  doc.text("BILL TO", margin + 6, y + 4);
-
-  doc.setFont("helvetica", "bold");
+  // 1. "GST INVOICE" at the top
+  doc.setFont("times", "bold");
   doc.setFontSize(10);
-  doc.setTextColor(...COLORS.textPrimary);
-  doc.text(data.hospitalName, margin + 6, y + 11);
+  doc.text("GST INVOICE", 105, 12, { align: "center" });
 
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8.5);
-  doc.setTextColor(...COLORS.textSecondary);
-  doc.text(`Contact: ${data.hospitalContact}`, margin + 6, y + 17);
-  doc.text(`Phone: ${data.hospitalPhone}`, margin + 6, y + 22);
+  // 2. Main Outer Box (spanning y=16 to y=278)
+  const topY = 16;
+  const bottomY = 278;
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.3);
+  doc.rect(marginX, topY, contentWidth, bottomY - topY); // 10, 16, 190, 262
 
-  // Wrap address
-  const addressLines = doc.splitTextToSize(data.hospitalAddress, colWidth - 16);
-  doc.text(addressLines, margin + 6, y + 27);
-
-  // Order Info box
-  const col2X = margin + colWidth + 5;
-  doc.setFillColor(...COLORS.bgLight);
-  doc.roundedRect(col2X, y - 2, colWidth - 5, 36, 2, 2, "F");
-
+  // 3. Header Section (y=16 to y=48)
+  // Logo Placeholder
+  doc.setFillColor(10, 10, 40); // Dark Blue Placeholder
+  doc.rect(12, 18, 30, 26, "F");
+  doc.setTextColor(255, 255, 255);
+  doc.setFont("times", "bold");
   doc.setFontSize(8);
-  doc.setFont("helvetica", "bold");
-  doc.setTextColor(...COLORS.primary);
-  doc.text("ORDER DETAILS", col2X + 6, y + 4);
+  doc.text("SKANDA", 27, 30, { align: "center" });
+  doc.text("LOGO", 27, 34, { align: "center" });
 
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8.5);
-  doc.setTextColor(...COLORS.textMuted);
-  doc.text("Order ID", col2X + 6, y + 11);
-  doc.setTextColor(...COLORS.textPrimary);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  const displayOrderId = data.orderId.length > 20 ? data.orderId.substring(0, 8).toUpperCase() : data.orderId;
-  doc.text(displayOrderId, col2X + 40, y + 11);
+  // Company Name & Address
+  doc.setTextColor(0, 0, 0);
+  doc.setFont("times", "bold");
+  doc.setFontSize(18);
+  doc.text("SKANDA-INFIX", 105, 25, { align: "center" });
+  
+  doc.setFontSize(12);
+  doc.text("BESTQUALITY", 105, 30, { align: "center" });
 
-  doc.setFont("helvetica", "normal");
-  doc.setTextColor(...COLORS.textMuted);
-  doc.text("Sales Rep", col2X + 6, y + 17);
-  doc.setTextColor(...COLORS.textPrimary);
-  doc.text(data.employeeName, col2X + 40, y + 17);
+  doc.setFont("times", "normal");
+  doc.setFontSize(9);
+  doc.text("9/11, DEVAR COLONY, WORAIYUR, TRICHY-620003.", 105, 35, { align: "center" });
+  doc.text("Email: skandasurgicals22@gmail.com", 105, 39, { align: "center" });
+  doc.text("CELL: 9344664199", 105, 43, { align: "center" });
 
-  doc.setTextColor(...COLORS.textMuted);
-  doc.text("Payment", col2X + 6, y + 23);
+  // GST Info (Top Right)
+  doc.text("GST: 33ESCPD8665J1ZI", 196, 23, { align: "right" });
 
-  // Status badge
-  const statusColors = {
-    Paid: { bg: COLORS.successBg, text: COLORS.success },
-    Unpaid: { bg: COLORS.warningBg, text: COLORS.warning },
-    Overdue: { bg: COLORS.errorBg, text: COLORS.error },
+  // Header bottom line
+  doc.line(marginX, 48, 200, 48);
+
+  // 4. Details Grid (y=48 to y=75)
+  // Left Column (To Address) - ends at x=100
+  doc.setFont("times", "normal");
+  doc.text("To,", 12, 52);
+  doc.setFont("times", "bold");
+  doc.text(data.hospitalName || "MUKESH ARTHRO CARE HOSPITAL", 12, 56);
+  doc.text(data.hospitalAddress || "12, ANNAMALAI NAGAR, TRICHY-620018", 12, 60);
+  doc.text(`GST NO: ${data.hospitalGstNo || ""}`, 12, 64);
+  doc.text(`State: ${data.hospitalState || "Tamilnadu"}`, 12, 68);
+
+  // Grid separators
+  doc.line(100, 48, 100, 75); // Vertical split
+
+  // Right column rows
+  doc.line(100, 54, 200, 54);
+  doc.line(100, 60, 200, 60);
+  doc.line(100, 68, 200, 68);
+  doc.line(10, 75, 200, 75); // Bottom of details block
+
+  // Right column vertical split for Row 1
+  doc.line(160, 48, 160, 54); 
+
+  // Right column text
+  doc.setFont("times", "normal");
+  doc.text(`InvoiceNo:`, 102, 52);
+  doc.setFont("times", "bold");
+  doc.text(`${data.invoiceNumber || "06/26-27"}`, 120, 52);
+
+  // Convert any yyyy-mm-dd date to dd/mm/yyyy for display
+  const toDisplayDate = (d: string | undefined): string => {
+    if (!d) return "";
+    const plain = d.substring(0, 10);
+    const parts = plain.split("-");
+    return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : d;
   };
-  const sc = statusColors[data.status];
-  const badgeX = col2X + 40;
-  const badgeY = y + 20;
-  const badgeText = data.status.toUpperCase();
-  const badgeWidth = doc.getStringUnitWidth(badgeText) * 8 / doc.internal.scaleFactor + 6;
-  doc.setFillColor(...sc.bg);
-  doc.roundedRect(badgeX - 1, badgeY, badgeWidth, 5, 1.5, 1.5, "F");
-  doc.setFontSize(7);
-  doc.setFont("helvetica", "bold");
-  doc.setTextColor(...sc.text);
-  doc.text(badgeText, badgeX + 2, badgeY + 3.5);
 
-  y += 42;
+  doc.setFont("times", "normal");
+  doc.text(`Date ${toDisplayDate(data.invoiceDate) || "12/04/2026"}`, 180, 52, { align: "center" });
 
-  // ── Products Table ──
-  const tableHeaders = [["#", "Product Name", "Qty", "Base Value", "GST", "Total"]];
-  const tableBody = data.products.map((p, i) => [
+
+  doc.text(`Sales Man - ${data.employeeName || ""}`, 102, 58);
+  
+  doc.text(`Order No : ${data.orderId || ""}`, 102, 64);
+  doc.text(`MAL.DC .No: ${data.dcNo || ""}`, 102, 67.5);
+
+  doc.text(`Transport      ${data.transport || ""}`, 102, 73);
+  doc.text(`No.Of.Cases.   ${data.casesCount || ""}`, 150, 73);
+  doc.text(`Page No  1/1`, 180, 73);
+
+  // 5. Bank Details Banner (y=75 to y=85)
+  doc.setFont("times", "bold");
+  doc.setFontSize(8);
+  doc.text("IOB ( CHINTHAMANIBRANCH)TRICHY", 105, 79, { align: "center" });
+  doc.text("A/CNO:137502000002294, IFSCCODE:IOBA0001375", 105, 83, { align: "center" });
+  doc.line(10, 85, 200, 85);
+
+  // 6. Products Table (y=85)
+  doc.setFont("times", "normal");
+  const tableHeaders = [["SN", "MFR", "Product Name", "Pack", "Batch No.", "HSN", "MRP", "QTY", "Free", "SGS\nT", "Rate", "CGST\n%", "Value"]];
+  
+  const tableData = data.products.map((p, i) => [
     String(i + 1),
+    p.mfr || "Skanda",
     p.name,
+    p.pack || "",
+    p.batchNo || "",
+    p.hsn || "",
+    formatCurrency(p.mrp || p.unitPrice),
     String(p.quantity),
-    formatCurrency(p.unitBasePrice || Math.round(p.totalPrice / 1.18)),
-    formatCurrency(p.unitTax || Math.round(p.totalPrice - (p.totalPrice / 1.18))),
-    formatCurrency(p.totalPrice),
+    p.free ? String(p.free) : "",
+    p.sgstRate ? `${p.sgstRate}%` : "2.5%",
+    formatCurrency(p.rate || p.unitBasePrice || Math.round(p.totalPrice / 1.18)),
+    p.cgstRate ? `${p.cgstRate}%` : "2.5%",
+    formatCurrency(p.value || p.totalPrice)
   ]);
 
   autoTable(doc, {
-    startY: y,
+    startY: 85,
     head: tableHeaders,
-    body: tableBody,
-    margin: { left: margin, right: margin },
+    body: tableData,
     theme: "plain",
-    styles: {
-      fontSize: 9,
-      cellPadding: { top: 4, bottom: 4, left: 6, right: 6 },
-      textColor: COLORS.textPrimary,
-      lineColor: COLORS.border,
-      lineWidth: 0.3,
-      font: "helvetica",
-    },
-    headStyles: {
-      fillColor: COLORS.primary,
-      textColor: COLORS.white,
-      fontStyle: "bold",
-      fontSize: 8.5,
-      cellPadding: { top: 5, bottom: 5, left: 6, right: 6 },
-    },
+    styles: { font: "times", fontSize: 8, textColor: [0, 0, 0], cellPadding: 2 },
+    headStyles: { fontStyle: "bold", halign: "center" },
     columnStyles: {
-      0: { halign: "center", cellWidth: 10 },
-      1: { cellWidth: "auto" },
-      2: { halign: "center", cellWidth: 20 }, // Qty
-      3: { halign: "right", cellWidth: 28 }, // Base Value
-      4: { halign: "right", cellWidth: 28 }, // GST
-      5: { halign: "right", cellWidth: 32 }, // Total
+      0: { cellWidth: 8, halign: "center" },
+      1: { cellWidth: 14, halign: "center" },
+      2: { cellWidth: 38 },
+      3: { cellWidth: 8, halign: "center" },
+      4: { cellWidth: 18, halign: "center" },
+      5: { cellWidth: 20, halign: "center" },
+      6: { cellWidth: 12, halign: "right" },
+      7: { cellWidth: 8, halign: "center" },
+      8: { cellWidth: 8, halign: "center" },
+      9: { cellWidth: 10, halign: "center" },
+      10: { cellWidth: 14, halign: "right" },
+      11: { cellWidth: 14, halign: "center" },
+      12: { cellWidth: 18, halign: "right" },
     },
-    alternateRowStyles: {
-      fillColor: COLORS.bgLight,
-    },
-    didDrawPage: () => {
-      // Re-draw top bar on new pages
-      doc.setFillColor(...COLORS.primary);
-      doc.rect(0, 0, pageWidth, 4, "F");
-    },
+    margin: { left: 10, right: 10 },
+    didDrawCell: (hookData) => {
+      // Draw horizontal line ONLY below the header row
+      if (hookData.section === 'head' && hookData.column.index === 0) {
+        doc.setDrawColor(0,0,0);
+        doc.setLineWidth(0.3);
+        const yLine = hookData.cell.y + hookData.cell.height;
+        doc.line(10, yLine, 200, yLine);
+      }
+    }
   });
 
-  // Get the Y after the table
-  y = (doc as any).lastAutoTable.finalY + 8;
+  // 7. Draw full-height vertical lines for table
+  const colX = [10, 18, 32, 70, 78, 96, 116, 128, 136, 144, 154, 168, 182, 200];
+  const tableHeaderTop = 85;
+  const bottomTableLine = 240; // Fixed bottom for the table grid
 
-  // ── Totals Section ──
-  const totalsX = pageWidth - margin - 80;
-  const totalsWidth = 80;
-
-  // Subtotal
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "normal");
-  doc.setTextColor(...COLORS.textMuted);
-  doc.text("Subtotal", totalsX, y);
-  doc.setTextColor(...COLORS.textPrimary);
-  doc.text(formatCurrency(data.subtotal), totalsX + totalsWidth, y, { align: "right" });
-
-  // Tax
-  if (data.taxRate && data.taxAmount) {
-    y += 7;
-    doc.setTextColor(...COLORS.textMuted);
-    doc.text(`GST (${data.taxRate}%)`, totalsX, y);
-    doc.setTextColor(...COLORS.textPrimary);
-    doc.text(formatCurrency(data.taxAmount), totalsX + totalsWidth, y, { align: "right" });
-  }
-
-  // Divider before grand total
-  y += 5;
-  doc.setDrawColor(...COLORS.border);
-  doc.line(totalsX, y, totalsX + totalsWidth, y);
-
-  // Grand Total
-  y += 8;
-  doc.setFillColor(...COLORS.primarySoft);
-  doc.roundedRect(totalsX - 4, y - 5, totalsWidth + 8, 12, 2, 2, "F");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(11);
-  doc.setTextColor(...COLORS.primary);
-  doc.text("GRAND TOTAL", totalsX, y + 2);
-  doc.text(formatCurrency(data.grandTotal), totalsX + totalsWidth, y + 2, { align: "right" });
-
-  // ── Footer ──
-  const footerY = doc.internal.pageSize.getHeight() - 40;
-
-  // Thank you note
-  doc.setDrawColor(...COLORS.border);
+  doc.setDrawColor(0,0,0);
   doc.setLineWidth(0.3);
-  doc.line(margin, footerY - 8, pageWidth - margin, footerY - 8);
+  colX.forEach(x => {
+    doc.line(x, tableHeaderTop, x, bottomTableLine);
+  });
+  doc.line(10, bottomTableLine, 200, bottomTableLine);
 
-  doc.setFontSize(10);
-  doc.setFont("helvetica", "bold");
-  doc.setTextColor(...COLORS.primary);
-  doc.text("Thank you for your business!", margin, footerY);
+  // 8. Bottom Summaries (Row: 240 - 248)
+  const summaryRowBg = 248;
+  doc.line(10, summaryRowBg, 200, summaryRowBg);
 
-  doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
-  doc.setTextColor(...COLORS.textMuted);
-  doc.text("Payment is due within 15 days. Please include the invoice number in your payment reference.", margin, footerY + 5);
-  doc.text("For queries, contact billing@skandhainfix.com or call +91 124 456 7890.", margin, footerY + 10);
+  doc.setFont("times", "bold");
+  doc.text("OurBank:137502000002294", 12, 245);
+  doc.text("IOBBANK(CHINTHAMANI-BRANCH)IOBA0001375", 55, 245);
+  doc.text("Total", 110, 245);
+  
+  // Summing QTY
+  const totalQty = data.products.reduce((acc, p) => acc + p.quantity, 0);
+  doc.text(String(totalQty), 132, 245, { align: "center" });
+  
+  doc.text("Goods Value", 168, 245, { align: "right" });
+  
+  // Total Goods Value
+  const goodsValue = data.products.reduce((acc, p) => acc + (p.value || p.totalPrice), 0);
+  doc.text(formatCurrency(goodsValue), 198, 245, { align: "right" });
 
-  // Signature section removed as requested
+  // 9. Tax Summary & Signatory Block (248 to 272)
+  doc.line(110, 248, 110, 272);
+  doc.line(160, 248, 160, 272); // Right side separator
 
-  // Bottom brand bar
-  doc.setFillColor(...COLORS.primary);
-  doc.rect(0, doc.internal.pageSize.getHeight() - 4, pageWidth, 4, "F");
+  // Left - Tax Breakdown
+  doc.setFontSize(8);
+  doc.setFont("times", "bold");
+  doc.text("Value", 12, 252);
+  doc.text("CGST", 26, 252);
+  doc.text("Amt.", 42, 252);
+  doc.text("SGS.", 54, 252);
+  doc.text("Amt", 68, 252);
+  doc.text("Tax Amount", 88, 252);
+
+  doc.setFont("times", "bold");
+  let taxY = 256;
+  let totalTaxAmt = 0;
+  
+  // Render unique tax rates breakdown
+  data.products.slice(0,3).forEach((p) => { // Sample limit
+    const val = p.value || p.totalPrice;
+    const cgstR = p.cgstRate || 2.5;
+    const sgstR = p.sgstRate || 2.5;
+    const amt = val * (cgstR / 100);
+    const itemTax = amt * 2;
+    totalTaxAmt += itemTax;
+
+    doc.text(formatCurrency(val), 12, taxY);
+    doc.text(`${cgstR}%`, 28, taxY);
+    doc.text(formatCurrency(amt), 42, taxY);
+    doc.text(`${sgstR}%`, 56, taxY);
+    doc.text(formatCurrency(amt), 68, taxY);
+    doc.text(formatCurrency(itemTax), 90, taxY);
+    taxY += 4;
+  });
+
+  // Middle - Signatory
+  doc.setFontSize(8);
+  doc.setFont("times", "bold");
+  doc.text("For", 112, 252);
+  doc.text("SKANDA-INFIX BEST QUALITY", 120, 256);
+  doc.setFont("times", "normal");
+  doc.text("Authorised Signatory", 135, 270, { align: "center" });
+
+  // Right - Tax Totals
+  doc.setFontSize(8);
+  doc.setFont("times", "bold");
+  doc.text("GST Amt.", 180, 252, { align: "right" });
+  doc.text("Round off(-)", 180, 256, { align: "right" });
+
+  const finalGst = totalTaxAmt || data.taxAmount || 0;
+  doc.text(formatCurrency(finalGst), 198, 252, { align: "right" });
+  
+  const rawTotal = goodsValue + finalGst;
+  const grandTotal = Math.round(rawTotal);
+  let roundOff = rawTotal - grandTotal;
+  let roundStr = roundOff.toFixed(2);
+  if (roundOff < 0) {
+    roundOff = Math.abs(roundOff);
+    roundStr = `-${roundOff.toFixed(2)}`;
+  }
+  doc.text(roundStr, 198, 256, { align: "right" });
+
+  // 10. Footer Amount (272 to 278)
+  doc.line(10, 272, 200, 272);
+  // Bottom border was drawn at 278! doc.rect(...)
+
+  doc.setFont("times", "bold");
+  const words = numberToWords(grandTotal) + " Rupees Only";
+  doc.text(words, 12, 276.5);
+
+  // Vertical separator for Amount
+  doc.line(160, 272, 160, 278);
+  doc.text("Inv Am. ", 162, 276.5);
+  // Add Rupee symbol pseudo approx or just Rs. if ₹ is not rendering properly
+  // jsPDF doesn't render ₹ well in non-unicode fonts. Use Rs.
+  doc.setFontSize(10);
+  doc.text(`Rs. ${formatCurrency(grandTotal)}`, 198, 276.5, { align: "right" });
 
   return doc;
 }
@@ -343,6 +373,7 @@ export function getInvoiceBlob(data: InvoiceData): Blob {
 }
 
 export function openInvoiceInNewTab(data: InvoiceData): void {
+  // Opening blob urls directly is sometimes blocked by adblockers, but is typically fine in ERP tools.
   const doc = generateInvoicePDF(data);
   const blobUrl = doc.output("bloburl");
   window.open(blobUrl as unknown as string, "_blank");
@@ -366,7 +397,6 @@ export async function shareInvoice(data: InvoiceData): Promise<boolean> {
     }
   }
 
-  // Fallback: open in new tab
   openInvoiceInNewTab(data);
   return true;
 }

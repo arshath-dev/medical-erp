@@ -7,12 +7,16 @@ import { downloadInvoice, openInvoiceInNewTab } from "../components/shared/Invoi
 import type { InvoiceData } from "../components/shared/InvoicePDF";
 import { motion } from "motion/react";
 import { useAuth } from "../context/AuthContext";
-import { useInvoices, markInvoicePaid, type Invoice } from "../hooks/useInvoices";
+import { useInvoices, recordPayment, type Invoice } from "../hooks/useInvoices";
+import { AppModal } from "../components/shared/AppModal";
+import { AppInput } from "../components/shared/AppInput";
 import { ShimmerLoader } from "../components/shared/ShimmerLoader";
 import { Toaster, toast } from "sonner";
+import { formatDate } from "../utils/dateFormat";
 
-const statusMap: Record<string, "success" | "warning" | "error"> = {
+const statusMap: Record<string, "success" | "warning" | "error" | "info"> = {
   Paid: "success",
+  "Partially Paid": "info",
   Unpaid: "warning",
   Overdue: "error",
 };
@@ -28,7 +32,12 @@ export function InvoicesPage() {
   const [previewData, setPreviewData] = useState<InvoiceData | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
-  const statuses = ["All", "Paid", "Unpaid", "Overdue"];
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [selectedInvoiceForPayment, setSelectedInvoiceForPayment] = useState<Invoice | null>(null);
+  const [paymentForm, setPaymentForm] = useState({ amount: "", method: "Bank Transfer", note: "" });
+  const [recordingPayment, setRecordingPayment] = useState(false);
+
+  const statuses = ["All", "Paid", "Partially Paid", "Unpaid", "Overdue"];
 
   const filtered = invoices.filter(
     (inv) =>
@@ -60,6 +69,8 @@ export function InvoicesPage() {
       subtotal: invoice.invoiceSnapshot.subtotal,
       taxAmount: invoice.invoiceSnapshot.taxAmount,
       grandTotal: invoice.invoiceSnapshot.grandTotal,
+      amountPaid: invoice.amountPaid || 0,
+      paymentHistory: invoice.paymentHistory || [],
     };
   };
 
@@ -81,12 +92,35 @@ export function InvoicesPage() {
     openInvoiceInNewTab(buildInvoiceData(invoice));
   }, []);
 
-  const handleMarkPaid = async (invoice: Invoice) => {
+  const openPaymentModal = (invoice: Invoice) => {
+    setSelectedInvoiceForPayment(invoice);
+    const balance = invoice.invoiceSnapshot.grandTotal - (invoice.amountPaid || 0);
+    setPaymentForm({ amount: balance.toString(), method: "Bank Transfer", note: "" });
+    setPaymentModalOpen(true);
+  };
+
+  const submitPayment = async () => {
+    if (!selectedInvoiceForPayment) return;
+    const amount = parseFloat(paymentForm.amount);
+    if (isNaN(amount) || amount <= 0) {
+      toast.error("Enter a valid amount.");
+      return;
+    }
+    setRecordingPayment(true);
     try {
-      await markInvoicePaid(invoice.id, invoice.hospitalId);
-      toast.success("Invoice marked as paid!");
-    } catch {
-      toast.error("Failed to mark invoice as paid");
+      await recordPayment(
+        selectedInvoiceForPayment.id,
+        selectedInvoiceForPayment.hospitalId,
+        amount,
+        paymentForm.method,
+        paymentForm.note
+      );
+      toast.success("Payment recorded successfully!");
+      setPaymentModalOpen(false);
+    } catch (e: any) {
+      toast.error(e.message || "Failed to record payment");
+    } finally {
+      setRecordingPayment(false);
     }
   };
 
@@ -151,36 +185,43 @@ export function InvoicesPage() {
                   <tr className="border-b border-border bg-muted/30">
 
                     <th className="text-left text-[13px] text-text-muted font-medium px-5 py-3">Hospital</th>
-                    <th className="text-left text-[13px] text-text-muted font-medium px-5 py-3">Amount</th>
+                    <th className="text-right text-[13px] text-text-muted font-medium px-5 py-3">Total</th>
+                    <th className="text-right text-[13px] text-text-muted font-medium px-5 py-3">Paid</th>
+                    <th className="text-right text-[13px] text-text-muted font-medium px-5 py-3">Balance</th>
                     <th className="text-left text-[13px] text-text-muted font-medium px-5 py-3">Status</th>
                     <th className="text-left text-[13px] text-text-muted font-medium px-5 py-3">Due Date</th>
                     <th className="text-right text-[13px] text-text-muted font-medium px-5 py-3">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map((inv) => (
+                  {filtered.map((inv) => {
+                    const paid = inv.amountPaid || 0;
+                    const balance = inv.invoiceSnapshot.grandTotal - paid;
+                    return (
                     <tr
                       key={inv.id}
                       className="border-b border-border last:border-b-0 hover:bg-muted/30 transition-colors group"
                     >
 
                       <td className="px-5 py-3.5 text-[14px] text-text-primary">{inv.invoiceSnapshot.hospitalName}</td>
-                      <td className="px-5 py-3.5 text-[14px] text-text-primary font-medium">₹{inv.invoiceSnapshot.grandTotal.toLocaleString("en-IN")}</td>
+                      <td className="px-5 py-3.5 text-[14px] text-text-primary font-medium text-right">₹{inv.invoiceSnapshot.grandTotal.toLocaleString("en-IN")}</td>
+                      <td className="px-5 py-3.5 text-[14px] text-success font-medium text-right">₹{paid.toLocaleString("en-IN")}</td>
+                      <td className="px-5 py-3.5 text-[14px] text-warning font-medium text-right">₹{balance.toLocaleString("en-IN")}</td>
                       <td className="px-5 py-3.5">
                         <div className="flex items-center gap-2">
-                          <StatusBadge label={inv.status} variant={statusMap[inv.status]} />
+                          <StatusBadge label={inv.status} variant={statusMap[inv.status] as any} />
                           {isAdmin && inv.status !== "Paid" && (
                             <button
-                              onClick={() => handleMarkPaid(inv)}
-                              className="w-7 h-7 rounded-lg flex items-center justify-center bg-success-soft hover:bg-success text-success hover:text-white transition-colors cursor-pointer"
-                              title="Mark as Paid"
+                              onClick={() => openPaymentModal(inv)}
+                              className="w-7 h-7 rounded-lg flex items-center justify-center bg-primary-soft hover:bg-primary text-primary hover:text-white transition-colors cursor-pointer"
+                              title="Record Payment"
                             >
                               <CheckCircle2 className="w-4 h-4" />
                             </button>
                           )}
                         </div>
                       </td>
-                      <td className="px-5 py-3.5 text-[14px] text-text-muted">{inv.dueDate}</td>
+                      <td className="px-5 py-3.5 text-[14px] text-text-muted">{formatDate(inv.dueDate)}</td>
                       <td className="px-5 py-3.5">
                         <div className="flex items-center justify-end gap-1">
                           <button
@@ -236,7 +277,7 @@ export function InvoicesPage() {
                   <div className="flex items-center justify-between">
                     <div>
                       <p className="text-[14px] text-text-primary">{inv.invoiceSnapshot.hospitalName}</p>
-                      <p className="text-[12px] text-text-muted">Due: {inv.dueDate}</p>
+                      <p className="text-[12px] text-text-muted">Due: {formatDate(inv.dueDate)}</p>
                     </div>
                     <p className="text-[15px] text-text-primary font-medium">₹{inv.invoiceSnapshot.grandTotal.toLocaleString("en-IN")}</p>
                   </div>
@@ -278,6 +319,45 @@ export function InvoicesPage() {
         invoiceData={previewData}
         loading={false}
       />
+
+      {/* Record Payment Modal */}
+      <AppModal open={paymentModalOpen} onClose={() => setPaymentModalOpen(false)} title="Record Payment">
+        <div className="space-y-4">
+          <div className="p-3 bg-muted/20 border border-border rounded-xl">
+            <div className="flex justify-between text-[13px]">
+              <span className="text-text-muted">Total Invoice Amount</span>
+              <span className="font-medium text-text-primary">₹{selectedInvoiceForPayment?.invoiceSnapshot.grandTotal.toLocaleString("en-IN")}</span>
+            </div>
+            <div className="flex justify-between text-[13px] mt-1">
+              <span className="text-text-muted">Amount Paid So Far</span>
+              <span className="font-medium text-success">₹{(selectedInvoiceForPayment?.amountPaid || 0).toLocaleString("en-IN")}</span>
+            </div>
+            <div className="flex justify-between text-[14px] font-semibold mt-2 pt-2 border-t border-border">
+              <span className="text-text-primary">Remaining Balance</span>
+              <span className="text-warning">₹{((selectedInvoiceForPayment?.invoiceSnapshot.grandTotal || 0) - (selectedInvoiceForPayment?.amountPaid || 0)).toLocaleString("en-IN")}</span>
+            </div>
+          </div>
+          
+          <AppInput label="Payment Amount (₹)" placeholder="0.00" type="number" value={paymentForm.amount} onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })} />
+          
+          <div className="space-y-1.5">
+            <label className="text-[13px] text-text-secondary">Payment Method</label>
+            <select value={paymentForm.method} onChange={(e) => setPaymentForm({ ...paymentForm, method: e.target.value })} className="w-full px-4 py-2.5 rounded-xl border border-border bg-card text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20 appearance-none">
+              <option>Bank Transfer</option>
+              <option>UPI</option>
+              <option>Cash</option>
+              <option>Cheque</option>
+            </select>
+          </div>
+
+          <AppInput label="Notes (Optional)" placeholder="Transaction ID, Cheque No, etc." value={paymentForm.note} onChange={(e) => setPaymentForm({ ...paymentForm, note: e.target.value })} />
+
+          <div className="flex justify-end gap-3 pt-4">
+            <AppButton variant="ghost" onClick={() => setPaymentModalOpen(false)}>Cancel</AppButton>
+            <AppButton onClick={submitPayment} disabled={recordingPayment}>{recordingPayment ? "Saving..." : "Record Payment"}</AppButton>
+          </div>
+        </div>
+      </AppModal>
     </div>
   );
 }

@@ -46,10 +46,19 @@ service cloud.firestore {
       allow read, write: if isAuthenticated();
     }
 
-    // ── ORDERS COLLECTION (AND SUBCOLLECTIONS) ──
-    // The wildcard {document=**} applies the rule to orders and ALL subcollections like orderItems, statusHistory
+    // ── ORDERS COLLECTION (AND SUBCOLLECTIONS: orderItems) ──
+    // The wildcard {document=**} covers direct order reads/writes plus subcollections.
     match /orders/{document=**} {
       allow read, write: if isAuthenticated();
+    }
+
+    // ── ORDERITEMS COLLECTIONGROUP ──
+    // Firestore collectionGroup queries require a SEPARATE top-level rule using
+    // the /{path=**}/collectionName/{docId} pattern. Without this, collectionGroup
+    // reads (e.g. for product order history) will be denied even if the parent
+    // orders/{document=**} rule allows it.
+    match /{path=**}/orderItems/{itemId} {
+      allow read: if isAuthenticated();
     }
 
     // ── INVOICES COLLECTION ──
@@ -62,9 +71,7 @@ service cloud.firestore {
     // NOTE: For employee queries (where employeeId == uid), the rule checks each doc individually.
     // This works correctly when the query filters by employeeId.
     match /monthlyReports/{reportId} {
-      allow read: if isAdmin() || 
-                  (isAuthenticated() && resource.data.employeeId == request.auth.uid);
-      allow write: if isAdmin();
+      allow read, write: if isAuthenticated();
     }
   }
 }

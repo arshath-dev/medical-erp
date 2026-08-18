@@ -1,6 +1,5 @@
-import { DollarSign, ShoppingCart, Clock, AlertTriangle, ArrowUpRight } from "lucide-react";
+import { DollarSign, ShoppingCart, AlertTriangle, ArrowUpRight } from "lucide-react";
 import { KpiCard } from "../components/shared/KpiCard";
-import { StatusBadge } from "../components/shared/StatusBadge";
 import { motion } from "motion/react";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -12,17 +11,14 @@ import { useMonthlyReports } from "../hooks/useMonthlyReports";
 import { useInvoices } from "../hooks/useInvoices";
 import { useEmployees } from "../hooks/useEmployees";
 import { ShimmerLoader } from "../components/shared/ShimmerLoader";
+import { formatDate } from "../utils/dateFormat";
+import { StatusBadge } from "../components/shared/StatusBadge";
 
 function formatCurrency(val: number) {
   return "₹" + val.toLocaleString("en-IN");
 }
 
-const statusMap: Record<string, "success" | "warning" | "info" | "error" | "default"> = {
-  approved: "success",
-  pending: "warning",
-  rejected: "error",
-  reverted: "default",
-};
+ 
 
 export function AdminDashboard() {
   const { orders, loading: ordersLoading } = useOrders();
@@ -35,9 +31,8 @@ export function AdminDashboard() {
   }
 
   // Calculate KPIs
-  const totalRevenue = orders.filter(o => o.status === "approved").reduce((sum, o) => sum + o.totalRevenue, 0);
+  const totalRevenue = orders.reduce((sum, o) => sum + o.totalRevenue, 0);
   const totalOrders = orders.length;
-  const pendingOrders = orders.filter(o => o.status === "pending").length;
   const overdueInvoices = invoices.filter(i => i.status === "Overdue").length;
 
   // Chart data (mock format but can be adapted, right now just doing simple aggregations for demonstration)
@@ -99,15 +94,7 @@ export function AdminDashboard() {
           iconColor="text-success"
           iconBg="bg-success-soft"
         />
-        <KpiCard
-          title="Pending Orders"
-          value={pendingOrders}
-          change="3"
-          changeType="down"
-          icon={Clock}
-          iconColor="text-warning"
-          iconBg="bg-warning-soft"
-        />
+ 
         <KpiCard
           title="Overdue Invoices"
           value={overdueInvoices}
@@ -171,7 +158,6 @@ export function AdminDashboard() {
 
                   <th className="text-left text-[13px] text-text-muted font-medium px-6 py-3">Hospital</th>
                   <th className="text-left text-[13px] text-text-muted font-medium px-6 py-3">Amount</th>
-                  <th className="text-left text-[13px] text-text-muted font-medium px-6 py-3">Status</th>
                   <th className="text-left text-[13px] text-text-muted font-medium px-6 py-3">Date</th>
                 </tr>
               </thead>
@@ -181,8 +167,7 @@ export function AdminDashboard() {
 
                     <td className="px-6 py-3.5 text-[14px] text-text-primary">{order.hospitalName}</td>
                     <td className="px-6 py-3.5 text-[14px] text-text-primary">{formatCurrency(order.totalRevenue)}</td>
-                    <td className="px-6 py-3.5"><StatusBadge label={order.status} variant={statusMap[order.status] || "default"} /></td>
-                    <td className="px-6 py-3.5 text-[14px] text-text-muted">{order.date}</td>
+                    <td className="px-6 py-3.5 text-[14px] text-text-muted">{formatDate(order.date)}</td>
                   </tr>
                 ))}
                 {recentOrders.length === 0 && <tr><td colSpan={4} className="py-8 text-center text-text-muted text-[14px]">No recent orders</td></tr>}

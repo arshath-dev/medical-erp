@@ -111,32 +111,57 @@ export function InvoicePreviewModal({ open, onClose, invoiceData, loading = fals
                   <p className="text-[14px] text-text-muted">Generating invoice...</p>
                 </div>
               ) : previewUrl ? (
-                <>
-                  {/* Desktop Iframe Viewer */}
-                  <iframe
-                    src={previewUrl}
-                    className="hidden md:block w-full h-full rounded-lg border border-border bg-white"
-                    title="Invoice Preview"
-                  />
-                  {/* Mobile Fallback UI (Since mobile browsers don't support PDF iframes) */}
-                  <div className="md:hidden flex flex-col items-center justify-center h-full gap-4 text-center px-4">
-                    <div className="w-16 h-16 rounded-2xl bg-primary-soft flex items-center justify-center">
-                      <FileText className="w-8 h-8 text-primary" />
-                    </div>
-                    <div>
-                      <h4 className="text-text-primary font-medium text-[16px]">Ready to View</h4>
-                      <p className="text-[14px] text-text-muted mt-1 max-w-xs">
-                        Mobile browsers don't support inline PDF previews. Please open or download the invoice to view it.
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-3 mt-2">
-                      <AppButton variant="outline" onClick={handleOpenTab}>
-                        <ExternalLink className="w-4 h-4" />
-                        Open PDF
-                      </AppButton>
+                <div className="flex flex-col md:flex-row gap-4 h-full">
+                  <div className="flex-1 min-h-0">
+                    {/* Desktop Iframe Viewer */}
+                    <iframe
+                      src={previewUrl}
+                      className="hidden md:block w-full h-full rounded-lg border border-border bg-white"
+                      title="Invoice Preview"
+                    />
+                    {/* Mobile Fallback UI */}
+                    <div className="md:hidden flex flex-col items-center justify-center h-full gap-4 text-center px-4 bg-card rounded-lg border border-border">
+                      <div className="w-16 h-16 rounded-2xl bg-primary-soft flex items-center justify-center">
+                        <FileText className="w-8 h-8 text-primary" />
+                      </div>
+                      <div>
+                        <h4 className="text-text-primary font-medium text-[16px]">Ready to View</h4>
+                        <p className="text-[14px] text-text-muted mt-1 max-w-xs">
+                          Mobile browsers don't support inline PDF previews. Please open or download the invoice to view it.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3 mt-2">
+                        <AppButton variant="outline" onClick={handleOpenTab}>
+                          <ExternalLink className="w-4 h-4" />
+                          Open PDF
+                        </AppButton>
+                      </div>
                     </div>
                   </div>
-                </>
+                  
+                  {invoiceData?.paymentHistory && invoiceData.paymentHistory.length > 0 && (
+                    <div className="w-full md:w-80 shrink-0 bg-card rounded-lg border border-border flex flex-col overflow-hidden">
+                      <div className="p-4 border-b border-border bg-muted/20">
+                        <h4 className="text-text-primary font-semibold text-[14px]">Payment History</h4>
+                        <p className="text-[12px] text-text-muted">Total Paid: ₹{invoiceData.amountPaid?.toLocaleString("en-IN")}</p>
+                      </div>
+                      <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                        {invoiceData.paymentHistory.map((p, idx) => (
+                          <div key={idx} className="border border-border rounded-lg p-3 space-y-1">
+                            <div className="flex justify-between items-start">
+                              <span className="text-[14px] font-semibold text-text-primary">₹{p.amount.toLocaleString("en-IN")}</span>
+                              <span className="text-[11px] text-text-muted">{new Date(p.date).toLocaleDateString()}</span>
+                            </div>
+                            <div className="flex items-center gap-2 text-[12px] text-text-secondary">
+                              <span className="px-1.5 py-0.5 rounded bg-muted/50 border border-border text-[10px] uppercase">{p.method}</span>
+                              {p.note && <span className="truncate">{p.note}</span>}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               ) : (
                 <div className="flex flex-col items-center justify-center h-full gap-2">
                   <p className="text-[14px] text-text-muted">Unable to generate preview</p>

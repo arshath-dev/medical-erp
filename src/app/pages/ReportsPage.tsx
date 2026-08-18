@@ -50,7 +50,7 @@ export function ReportsPage() {
       d.setMonth(d.getMonth() - i);
       const mStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 
-      const monOrders = orders.filter(o => o.date.startsWith(mStr) && o.status === "approved");
+      const monOrders = orders.filter(o => o.date.startsWith(mStr));
       trend.push({
         month: d.toLocaleDateString('en-US', { month: 'short' }),
         revenue: monOrders.reduce((sum, o) => sum + o.totalRevenue, 0) / 100000, // converted to Lakhs for chart yAxis
@@ -60,7 +60,7 @@ export function ReportsPage() {
     return trend;
   }, [orders]);
 
-  const totalRevenue = orders.filter(o => o.status === "approved").reduce((sum, o) => sum + o.totalRevenue, 0);
+  const totalRevenue = orders.reduce((sum, o) => sum + o.totalRevenue, 0);
 
   if (ordersLoading || empLoading || hospLoading) {
     return <div className="py-8"><ShimmerLoader /></div>;

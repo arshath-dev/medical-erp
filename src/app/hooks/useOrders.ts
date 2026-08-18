@@ -6,27 +6,10 @@ import {
     where,
     onSnapshot,
     doc,
-    addDoc,
-    updateDoc,
     getDoc,
-    getDocs,
-    runTransaction,
-    serverTimestamp,
-    Timestamp,
+    runTransaction
 } from "firebase/firestore";
 import { db } from "../config/firebase";
-
-export type OrderStatus = "pending" | "approved" | "rejected" | "reverted";
-
-export interface StatusHistoryEntry {
-    from: OrderStatus;
-    to: OrderStatus;
-    changedBy: string;
-    changedByName: string;
-    changedAt: string;
-    note: string;
-    financialEffect: { revenueApplied: number; profitApplied: number };
-}
 
 export interface Order {
     id: string;
@@ -34,7 +17,6 @@ export interface Order {
     hospitalName: string;
     employeeId: string;
     employeeName: string;
-    status: OrderStatus;
     month: string;
     amount: number;
     subtotal: number;
@@ -45,7 +27,6 @@ export interface Order {
     isLocked: boolean;
     date: string;
     createdAt: string;
-    statusHistory?: StatusHistoryEntry[];
 }
 
 export function useOrders(employeeId?: string) {
@@ -74,166 +55,6 @@ export function useOrders(employeeId?: string) {
     return { orders, loading };
 }
 
-export async function getOrderStatusHistory(orderId: string): Promise<StatusHistoryEntry[]> {
-    const snap = await getDocs(
-        query(collection(db, "orders", orderId, "statusHistory"), orderBy("changedAt", "asc"))
-    );
-    return snap.docs.map((d) => d.data() as StatusHistoryEntry);
-}
-
-export async function updateOrderStatus(
-    orderId: string,
-    newStatus: OrderStatus,
-    changedBy: string,
-    changedByName: string,
-    note = ""
-) {
-    const orderRef = doc(db, "orders", orderId);
-
-    // Pre-fetch items if we are approving (to avoid read-after-write inside the transaction)
-    let invoiceItems: any[] = [];
-    if (newStatus === "approved") {
-        const itemsSnap = await getDocs(collection(db, "orders", orderId, "orderItems"));
-        invoiceItems = itemsSnap.docs.map(d => {
-            const data = d.data();
-            return {
-                name: data.productNameSnapshot,
-                qty: data.quantity,
-                sellingPriceSnapshot: data.sellingPriceSnapshot,
-                lineRevenue: data.lineRevenue,
-                lineBaseValue: data.lineBaseValue || Math.round(data.lineRevenue / 1.18),
-                lineTax: data.lineTax || Math.round(data.lineRevenue - (data.lineRevenue / 1.18)),
-                gstRateSnapshot: data.gstRateSnapshot || 18
-            };
-        });
-    }
-
-    await runTransaction(db, async (transaction) => {
-        // --- 1. ALL READS ---
-        const orderSnap = await transaction.get(orderRef);
-        if (!orderSnap.exists()) throw new Error("Order not found");
-        const order = orderSnap.data() as Order;
-
-        if (order.isLocked) throw new Error("This order belongs to a locked month and cannot be modified.");
-
-        const hospitalRef = order.hospitalId ? doc(db, "hospitals", order.hospitalId) : null;
-        const hospitalSnap = hospitalRef ? await transaction.get(hospitalRef) : null;
-
-        const reportId = (order.employeeId && order.month) ? `${order.employeeId}_${order.month}` : null;
-        const reportRef = reportId ? doc(db, "monthlyReports", reportId) : null;
-        const reportSnap = reportRef ? await transaction.get(reportRef) : null;
-
-        // --- 2. CALCULATIONS ---
-        const prevStatus = order.status;
-        const now = new Date().toISOString();
-
-        // Financial delta for hospital and monthlyReport
-        let revenueDelta = 0;
-        let profitDelta = 0;
-        let ordersDelta = 0;
-
-        if (prevStatus !== "approved" && newStatus === "approved") {
-            revenueDelta = order.totalRevenue;
-            profitDelta = order.totalProfit;
-            ordersDelta = 1;
-        } else if (prevStatus === "approved" && (newStatus === "rejected" || newStatus === "reverted")) {
-            revenueDelta = -order.totalRevenue;
-            profitDelta = -order.totalProfit;
-            ordersDelta = -1;
-        }
-
-        // --- 3. ALL WRITES ---
-
-        // Update order status
-        transaction.update(orderRef, { status: newStatus, updatedAt: now });
-
-        // Append to statusHistory
-        const historyRef = doc(collection(db, "orders", orderId, "statusHistory"));
-        transaction.set(historyRef, {
-            from: prevStatus,
-            to: newStatus,
-            changedBy,
-            changedByName,
-            changedAt: now,
-            note,
-            financialEffect: { revenueApplied: revenueDelta, profitApplied: profitDelta },
-        });
-
-        // Update hospital (Delta + Outstanding)
-        if (hospitalRef && hospitalSnap && hospitalSnap.exists()) {
-            const h = hospitalSnap.data();
-            const updates: Record<string, any> = {};
-
-            if (revenueDelta !== 0) {
-                updates.lifetimeRevenue = (h.lifetimeRevenue || 0) + revenueDelta;
-                updates.lifetimeProfit = (h.lifetimeProfit || 0) + profitDelta;
-                updates.lifetimeTotalOrders = (h.lifetimeTotalOrders || 0) + ordersDelta;
-                updates.totalOrders = (h.totalOrders || 0) + ordersDelta;
-                updates.lastOrderDate = ordersDelta > 0 ? order.date : h.lastOrderDate;
-            }
-            if (newStatus === "approved" && prevStatus !== "approved") {
-                updates.outstandingAmount = (h.outstandingAmount || 0) + order.totalRevenue;
-            }
-
-            if (Object.keys(updates).length > 0) {
-                transaction.update(hospitalRef, updates);
-            }
-        }
-
-        // Apply delta to monthlyReport
-        if (revenueDelta !== 0 && reportRef && reportSnap && reportSnap.exists()) {
-            const r = reportSnap.data();
-            const newTotalRevenue = (r.totalRevenue || 0) + revenueDelta;
-            const newTotalProfit = (r.totalProfit || 0) + profitDelta;
-            const newTotalOrders = (r.totalOrders || 0) + ordersDelta;
-            const incentiveEarned = Math.round(
-                newTotalProfit * ((r.incentivePercentageSnapshot || 10) / 100)
-            );
-            transaction.update(reportRef, {
-                totalRevenue: newTotalRevenue,
-                totalProfit: newTotalProfit,
-                totalOrders: newTotalOrders,
-                incentiveEarned,
-            });
-        }
-
-        // Create invoice ONLY if newly approved
-        if (newStatus === "approved" && prevStatus !== "approved") {
-            const invoiceRef = doc(collection(db, "invoices"));
-            const invDate = new Date().toISOString().split("T")[0];
-            const dueDate = new Date(Date.now() + 15 * 86400000).toISOString().split("T")[0];
-
-            const subtotal = order.subtotal || Math.round(order.totalRevenue / 1.18);
-            const taxAmount = order.totalTax || (order.totalRevenue - subtotal);
-
-            transaction.set(invoiceRef, {
-                orderId,
-                hospitalId: order.hospitalId,
-                employeeId: order.employeeId,
-                employeeName: order.employeeName,
-                status: "Unpaid",
-                invoiceSnapshot: {
-                    hospitalName: order.hospitalName,
-                    hospitalContact: "",
-                    hospitalPhone: "",
-                    hospitalAddress: "",
-                    employeeName: order.employeeName,
-                    items: invoiceItems,
-                    subtotal,
-                    taxAmount,
-                    grandTotal: order.totalRevenue, // Total revenue is inclusive of GST
-                },
-                invoiceDate: invDate,
-                dueDate,
-                publicShareToken: Math.random().toString(36).substring(2, 18),
-                pdfUrl: null,
-                createdAt: now,
-                paidAt: null,
-            });
-        }
-    });
-}
-
 export async function createOrder(
     hospitalId: string,
     hospitalName: string,
@@ -244,10 +65,13 @@ export async function createOrder(
     const now = new Date();
     const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
     const date = now.toISOString().split("T")[0];
+    const timestampStr = now.toISOString();
 
     let totalRevenue = 0; // Grand total (inclusive of GST)
     let subtotal = 0;
     let totalTax = 0;
+
+    const invoiceItems: any[] = [];
 
     lines.forEach(l => {
         const lineTotal = l.sellingPrice * l.quantity; // We assume sellingPrice is inclusive of GST for the UI
@@ -257,72 +81,141 @@ export async function createOrder(
         totalRevenue += lineTotal;
         subtotal += lineBaseValue;
         totalTax += lineTax;
+
+        invoiceItems.push({
+            name: l.productName,
+            qty: l.quantity,
+            sellingPriceSnapshot: l.sellingPrice,
+            lineRevenue: Math.round(lineTotal),
+            lineBaseValue: Math.round(lineBaseValue),
+            lineTax: Math.round(lineTax),
+            gstRateSnapshot: l.gstRate
+        });
     });
 
     const totalCost = lines.reduce((s, l) => s + l.costPrice * l.quantity, 0);
-    const totalProfit = subtotal - totalCost; // Profit should be counted against subtotal (exclusive of GST)
+    const totalProfit = subtotal - totalCost;
 
-    const orderRef = await addDoc(collection(db, "orders"), {
-        hospitalId,
-        hospitalName,
-        employeeId,
-        employeeName,
-        status: "pending",
-        month,
-        amount: Math.round(totalRevenue),
-        totalRevenue: Math.round(totalRevenue),
-        subtotal: Math.round(subtotal),
-        totalTax: Math.round(totalTax),
-        totalCost,
-        totalProfit: Math.round(totalProfit),
-        isLocked: false,
-        date,
-        createdAt: now.toISOString(),
-        updatedAt: now.toISOString(),
-    });
+    totalRevenue = Math.round(totalRevenue);
+    subtotal = Math.round(subtotal);
+    totalTax = Math.round(totalTax);
+    
+    // We will do a transaction to atomcially update hospital + monthly report and create the order + invoice
+    return await runTransaction(db, async (transaction) => {
+        // --- 1. PRE-FETCH ALL DOCUMENTS ---
+        const hospitalRef = doc(db, "hospitals", hospitalId);
+        const hospitalSnap = await transaction.get(hospitalRef);
 
-    // Write order items with price snapshots
-    for (const line of lines) {
-        const lineTotal = line.sellingPrice * line.quantity;
-        const lineBaseValue = lineTotal / (1 + (line.gstRate / 100));
-
-        await addDoc(collection(db, "orders", orderRef.id, "orderItems"), {
-            productId: line.productId,
-            productNameSnapshot: line.productName,
-            costPriceSnapshot: line.costPrice,
-            sellingPriceSnapshot: line.sellingPrice,
-            quantity: line.quantity,
-            gstRateSnapshot: line.gstRate,
-            lineRevenue: Math.round(lineTotal),
-            lineBaseValue: Math.round(lineBaseValue),
-            lineTax: Math.round(lineTotal - lineBaseValue),
-            lineCost: line.costPrice * line.quantity,
-            lineProfit: Math.round(lineBaseValue - (line.costPrice * line.quantity)),
-        });
-    }
-
-    // Initialize monthlyReport if not exists
-    try {
         const reportId = `${employeeId}_${month}`;
         const reportRef = doc(db, "monthlyReports", reportId);
-        const reportSnap = await getDoc(reportRef);
-        if (!reportSnap.exists()) {
-            const payrollSnap = await getDoc(doc(db, "employeePayroll", employeeId));
-            const payroll = payrollSnap.exists() ? payrollSnap.data() : { baseSalary: 0, incentivePercentage: 10 };
+        const reportSnap = await transaction.get(reportRef);
 
-            // This may fail due to Firestore rules if employee is creating it
-            // but we don't want to crash the whole order creation
-            const { setDoc } = await import("firebase/firestore");
-            await setDoc(reportRef, {
+        let payroll: any = { baseSalary: 0, incentivePercentage: 10 };
+        if (!reportSnap.exists()) {
+            const payrollRef = doc(db, "employeePayroll", employeeId);
+            const payrollSnap = await transaction.get(payrollRef);
+            if (payrollSnap.exists()) {
+                payroll = payrollSnap.data();
+            }
+        }
+
+        // Fetch products to verify and deduct stock
+        const productRefs = lines.map(l => doc(db, "products", l.productId));
+        const productSnaps = await Promise.all(productRefs.map(ref => transaction.get(ref)));
+
+        // Verify stock
+        productSnaps.forEach((snap, idx) => {
+            if (!snap.exists()) {
+                throw new Error(`Product ${lines[idx].productName} not found.`);
+            }
+            const p = snap.data();
+            if (p.stock < lines[idx].quantity) {
+                throw new Error(`Insufficient stock for ${lines[idx].productName}. Available: ${p.stock}`);
+            }
+        });
+
+        // --- 2. WRITES ---
+        // 2a. Create the Order
+        const orderRef = doc(collection(db, "orders"));
+        transaction.set(orderRef, {
+            hospitalId,
+            hospitalName,
+            employeeId,
+            employeeName,
+            month,
+            amount: totalRevenue,
+            totalRevenue: totalRevenue,
+            subtotal: subtotal,
+            totalTax: totalTax,
+            totalCost,
+            totalProfit: Math.round(totalProfit),
+            isLocked: false,
+            date,
+            createdAt: timestampStr,
+            updatedAt: timestampStr,
+        });
+
+        // 2b. Write order items
+        lines.forEach(line => {
+            const lineTotal = line.sellingPrice * line.quantity;
+            const lineBaseValue = lineTotal / (1 + (line.gstRate / 100));
+
+            const orderItemRef = doc(collection(db, "orders", orderRef.id, "orderItems"));
+            transaction.set(orderItemRef, {
+                productId: line.productId,
+                productNameSnapshot: line.productName,
+                costPriceSnapshot: line.costPrice,
+                sellingPriceSnapshot: line.sellingPrice,
+                quantity: line.quantity,
+                gstRateSnapshot: line.gstRate,
+                lineRevenue: Math.round(lineTotal),
+                lineBaseValue: Math.round(lineBaseValue),
+                lineTax: Math.round(lineTotal - lineBaseValue),
+                lineCost: line.costPrice * line.quantity,
+                lineProfit: Math.round(lineBaseValue - (line.costPrice * line.quantity)),
+            });
+        });
+
+        // 2c. Update Hospital
+        if (hospitalSnap.exists()) {
+            const h = hospitalSnap.data();
+            transaction.update(hospitalRef, {
+                lifetimeRevenue: (h.lifetimeRevenue || 0) + totalRevenue,
+                lifetimeProfit: (h.lifetimeProfit || 0) + Math.round(totalProfit),
+                lifetimeTotalOrders: (h.lifetimeTotalOrders || 0) + 1,
+                totalOrders: (h.totalOrders || 0) + 1,
+                lastOrderDate: date,
+                outstandingAmount: (h.outstandingAmount || 0) + totalRevenue
+            });
+        }
+
+        // 2d. Update/Create Monthly Report
+        if (reportSnap.exists()) {
+            const r = reportSnap.data();
+            const newTotalRevenue = (r.totalRevenue || 0) + totalRevenue;
+            const newTotalProfit = (r.totalProfit || 0) + Math.round(totalProfit);
+            const newTotalOrders = (r.totalOrders || 0) + 1;
+            const incentiveEarned = Math.round(newTotalProfit * ((r.incentivePercentageSnapshot || 10) / 100));
+            
+            transaction.update(reportRef, {
+                totalRevenue: newTotalRevenue,
+                totalProfit: newTotalProfit,
+                totalOrders: newTotalOrders,
+                incentiveEarned,
+            });
+        } else {
+            const incPct = payroll.incentivePercentage || 10;
+            const incentiveEarned = Math.round(Math.round(totalProfit) * (incPct / 100));
+            transaction.set(reportRef, {
                 employeeId,
                 month,
-                totalOrders: 0,
-                totalRevenue: 0,
-                totalProfit: 0,
-                incentiveEarned: 0,
-                baseSalarySnapshot: payroll.baseSalary,
-                incentivePercentageSnapshot: payroll.incentivePercentage,
-                salaryAmount: payroll.baseSalary,
+                totalOrders: 1,
+                totalRevenue: totalRevenue,
+                totalProfit: Math.round(totalProfit),
+                incentiveEarned: incentiveEarned,
+                baseSalarySnapshot: payroll.baseSalary || 0,
+                incentivePercentageSnapshot: incPct,
+                salaryAmount: payroll.baseSalary || 0,
                 salaryCredited: false,
                 incentivePaid: false,
                 creditedAt: null,
@@ -332,9 +225,47 @@ export async function createOrder(
                 isLocked: false,
             });
         }
-    } catch (err) {
-        console.warn("Could not initialize monthly report, likely permission limitation:", err);
-    }
 
-    return orderRef.id;
+        // 2e. Create Invoice
+        const invoiceRef = doc(collection(db, "invoices"));
+        const dueDate = new Date(Date.now() + 15 * 86400000).toISOString().split("T")[0];
+
+        transaction.set(invoiceRef, {
+            orderId: orderRef.id,
+            hospitalId: hospitalId,
+            employeeId: employeeId,
+            employeeName: employeeName,
+            status: "Unpaid",
+            invoiceSnapshot: {
+                hospitalName: hospitalName,
+                hospitalContact: "",
+                hospitalPhone: "",
+                hospitalAddress: "",
+                employeeName: employeeName,
+                items: invoiceItems,
+                subtotal: subtotal,
+                taxAmount: totalTax,
+                grandTotal: totalRevenue,
+            },
+            invoiceDate: date,
+            dueDate,
+            publicShareToken: Math.random().toString(36).substring(2, 18),
+            pdfUrl: null,
+            createdAt: timestampStr,
+            paidAt: null,
+            amountPaid: 0,
+            paymentHistory: [],
+        });
+
+        // 2f. Deduct Stock
+        productSnaps.forEach((snap, idx) => {
+            const currentStock = snap.data().stock;
+            transaction.update(productRefs[idx], {
+                stock: currentStock - lines[idx].quantity,
+                updatedAt: timestampStr,
+            });
+        });
+
+        return orderRef.id;
+    });
 }

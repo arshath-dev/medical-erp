@@ -24,13 +24,10 @@ import { useEmployees } from "../hooks/useEmployees";
 import { useMonthlyReports } from "../hooks/useMonthlyReports";
 import { useOrders } from "../hooks/useOrders";
 import { ShimmerLoader } from "../components/shared/ShimmerLoader";
+import { formatDate, formatMonth } from "../utils/dateFormat";
 
 function formatCurrency(val: number) {
   return "₹" + val.toLocaleString("en-IN");
-}
-function formatMonth(yyyyMm: string) {
-  const date = new Date(`${yyyyMm}-01`);
-  return date.toLocaleDateString("en-US", { month: "short", year: "numeric" });
 }
 
 export function EmployeeDashboard() {
@@ -81,9 +78,9 @@ export function EmployeeDashboard() {
 
       return {
         id: o.id,
-        action: `Order ${o.status.toUpperCase()} for ${o.hospitalName} (Subtotal: ₹${sub.toLocaleString("en-IN")} + GST: ₹${tax.toLocaleString("en-IN")} = Total: ₹${total.toLocaleString("en-IN")})`,
-        time: new Date(o.date).toLocaleDateString(),
-        type: o.status === "approved" ? "success" : o.status === "pending" ? "info" : "default",
+        action: `Order for ${o.hospitalName} (Subtotal: ₹${sub.toLocaleString("en-IN")} + GST: ₹${tax.toLocaleString("en-IN")} = Total: ₹${total.toLocaleString("en-IN")})`,
+        time: formatDate(o.date),
+        type: "success",
       };
     });
 

@@ -11,8 +11,9 @@ import {
     setDoc,
 } from "firebase/firestore";
 import { db } from "../config/firebase";
-import { createUserWithEmailAndPassword } from "firebase/auth";
-import { auth } from "../config/firebase";
+import { createUserWithEmailAndPassword, getAuth } from "firebase/auth";
+import { auth, firebaseConfig } from "../config/firebase";
+import { initializeApp } from "firebase/app";
 
 export interface Employee {
     id: string; // Firestore doc ID = Firebase Auth UID
@@ -111,8 +112,12 @@ export async function addEmployee(
     data: Omit<Employee, "id"> & { password: string; baseSalary: number; incentivePercentage: number }
 ) {
     const { password, baseSalary, incentivePercentage, ...userData } = data;
-    const cred = await createUserWithEmailAndPassword(auth, userData.email, password);
+    const secondaryApp = initializeApp(firebaseConfig, `SecondaryApp_${Date.now()}`);
+    const secondaryAuth = getAuth(secondaryApp);
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, userData.email, password);
     const uid = cred.user.uid;
+    await secondaryAuth.signOut(); // DO NOT log out the primary user
+    
     await setDoc(doc(db, "users", uid), { ...userData, role: "employee" });
     await setDoc(doc(db, "employeePayroll", uid), {
         baseSalary,

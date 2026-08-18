@@ -33,13 +33,20 @@ export interface InvoiceSnapshot {
     grandTotal: number;
 }
 
+export interface PaymentRecord {
+    date: string;
+    amount: number;
+    method: string;
+    note: string;
+}
+
 export interface Invoice {
     id: string;
     orderId: string;
     hospitalId: string;
     employeeId: string;
     employeeName: string;
-    status: "Paid" | "Unpaid" | "Overdue";
+    status: "Paid" | "Partially Paid" | "Unpaid" | "Overdue";
     invoiceSnapshot: InvoiceSnapshot;
     invoiceDate: string;
     dueDate: string;
@@ -47,6 +54,8 @@ export interface Invoice {
     pdfUrl: string | null;
     createdAt: string;
     paidAt: string | null;
+    amountPaid?: number;
+    paymentHistory?: PaymentRecord[];
 }
 
 export function useInvoices(employeeId?: string) {
@@ -75,24 +84,40 @@ export function useInvoices(employeeId?: string) {
     return { invoices, loading };
 }
 
-export async function markInvoicePaid(invoiceId: string, hospitalId: string) {
-    const now = new Date().toISOString();
-    await updateDoc(doc(db, "invoices", invoiceId), {
-        status: "Paid",
-        paidAt: now,
-    });
-    // Reduce outstanding on hospital
+export async function recordPayment(invoiceId: string, hospitalId: string, amount: number, method: string, note: string) {
     const { runTransaction } = await import("firebase/firestore");
+    const now = new Date().toISOString();
+
     await runTransaction(db, async (tx) => {
+        const invRef = doc(db, "invoices", invoiceId);
+        const invSnap = await tx.get(invRef);
+        if (!invSnap.exists()) throw new Error("Invoice not found");
+
+        const invData = invSnap.data() as Invoice;
+        const currentPaid = invData.amountPaid || 0;
+        const newPaid = currentPaid + amount;
+        const grandTotal = invData.invoiceSnapshot.grandTotal;
+
+        if (newPaid > grandTotal) {
+            throw new Error(`Payment exceeds balance. Remaining balance is ${grandTotal - currentPaid}`);
+        }
+
+        const newStatus = newPaid >= grandTotal ? "Paid" : "Partially Paid";
+        const history = invData.paymentHistory || [];
+        
+        tx.update(invRef, {
+            amountPaid: newPaid,
+            status: newStatus,
+            paymentHistory: [...history, { date: now, amount, method, note }],
+            ...(newStatus === "Paid" ? { paidAt: now } : {})
+        });
+
+        // Reduce outstanding on hospital
         const hRef = doc(db, "hospitals", hospitalId);
         const hSnap = await tx.get(hRef);
         if (hSnap.exists()) {
             const h = hSnap.data();
-            const invSnap = await tx.get(doc(db, "invoices", invoiceId));
-            if (invSnap.exists()) {
-                const amount = invSnap.data().invoiceSnapshot?.grandTotal || 0;
-                tx.update(hRef, { outstandingAmount: Math.max(0, (h.outstandingAmount || 0) - amount) });
-            }
+            tx.update(hRef, { outstandingAmount: Math.max(0, (h.outstandingAmount || 0) - amount) });
         }
     });
 }
