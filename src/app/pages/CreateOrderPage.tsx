@@ -72,7 +72,10 @@ export function CreateOrderPage() {
           costPrice: product.costPrice,
           sellingPrice: l.sellingPrice,
           quantity: l.quantity,
-          gstRate: product.gstRate || 18 // Fallback to 18% if missing
+          gstRate: product.gstRate || 18, // Fallback to 18% if missing
+          batchCode: product.batchCode,
+          hsnCode: product.hsnCode,
+          accessionNumber: product.accessionNumber,
         };
       });
       await createOrder(hospitalId, selectedHospital!.name, user!.id, user!.name, orderLines);

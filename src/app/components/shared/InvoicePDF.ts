@@ -4,6 +4,7 @@
  */
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import { logoDataUri } from "../../assets/logo";
 
 export interface InvoiceProduct {
   name: string;
@@ -19,8 +20,8 @@ export interface InvoiceProduct {
   pack?: string;
   batchNo?: string;
   hsn?: string;
+  accessionNumber?: string;
   mrp?: number;
-  free?: number;
   sgstRate?: number;
   cgstRate?: number;
   rate?: number;
@@ -107,14 +108,12 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
   doc.rect(marginX, topY, contentWidth, bottomY - topY); // 10, 16, 190, 262
 
   // 3. Header Section (y=16 to y=48)
-  // Logo Placeholder
-  doc.setFillColor(10, 10, 40); // Dark Blue Placeholder
-  doc.rect(12, 18, 30, 26, "F");
-  doc.setTextColor(255, 255, 255);
-  doc.setFont("times", "bold");
-  doc.setFontSize(8);
-  doc.text("SKANDA", 27, 30, { align: "center" });
-  doc.text("LOGO", 27, 34, { align: "center" });
+  // Logo
+  try {
+    doc.addImage(logoDataUri, "JPEG", 12, 18, 26, 26);
+  } catch {
+    // Fall back silently if the image fails to embed (e.g. corrupt data URI)
+  }
 
   // Company Name & Address
   doc.setTextColor(0, 0, 0);
@@ -195,8 +194,8 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
 
   // 6. Products Table (y=85)
   doc.setFont("times", "normal");
-  const tableHeaders = [["SN", "MFR", "Product Name", "Pack", "Batch No.", "HSN", "MRP", "QTY", "Free", "SGS\nT", "Rate", "CGST\n%", "Value"]];
-  
+  const tableHeaders = [["SN", "MFR", "Product Name", "Pack", "Batch No.", "HSN", "Accn\nNo.", "MRP", "QTY", "SGS\nT", "Rate", "CGST\n%", "Value"]];
+
   const tableData = data.products.map((p, i) => [
     String(i + 1),
     p.mfr || "Skanda",
@@ -204,9 +203,9 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
     p.pack || "",
     p.batchNo || "",
     p.hsn || "",
+    p.accessionNumber || "",
     formatCurrency(p.mrp || p.unitPrice),
     String(p.quantity),
-    p.free ? String(p.free) : "",
     p.sgstRate ? `${p.sgstRate}%` : "2.5%",
     formatCurrency(p.rate || p.unitBasePrice || Math.round(p.totalPrice / 1.18)),
     p.cgstRate ? `${p.cgstRate}%` : "2.5%",
@@ -222,13 +221,13 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
     headStyles: { fontStyle: "bold", halign: "center" },
     columnStyles: {
       0: { cellWidth: 8, halign: "center" },
-      1: { cellWidth: 14, halign: "center" },
-      2: { cellWidth: 38 },
-      3: { cellWidth: 8, halign: "center" },
+      1: { cellWidth: 12, halign: "center" },
+      2: { cellWidth: 40 },
+      3: { cellWidth: 6, halign: "center" },
       4: { cellWidth: 18, halign: "center" },
-      5: { cellWidth: 20, halign: "center" },
-      6: { cellWidth: 12, halign: "right" },
-      7: { cellWidth: 8, halign: "center" },
+      5: { cellWidth: 16, halign: "center" },
+      6: { cellWidth: 14, halign: "center" },
+      7: { cellWidth: 12, halign: "right" },
       8: { cellWidth: 8, halign: "center" },
       9: { cellWidth: 10, halign: "center" },
       10: { cellWidth: 14, halign: "right" },
@@ -248,7 +247,7 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
   });
 
   // 7. Draw full-height vertical lines for table
-  const colX = [10, 18, 32, 70, 78, 96, 116, 128, 136, 144, 154, 168, 182, 200];
+  const colX = [10, 18, 30, 70, 76, 94, 110, 124, 136, 144, 154, 168, 182, 200];
   const tableHeaderTop = 85;
   const bottomTableLine = 240; // Fixed bottom for the table grid
 
@@ -295,23 +294,35 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
 
   doc.setFont("times", "bold");
   let taxY = 256;
-  let totalTaxAmt = 0;
-  
-  // Render unique tax rates breakdown
-  data.products.slice(0,3).forEach((p) => { // Sample limit
-    const val = p.value || p.totalPrice;
-    const cgstR = p.cgstRate || 2.5;
-    const sgstR = p.sgstRate || 2.5;
-    const amt = val * (cgstR / 100);
-    const itemTax = amt * 2;
-    totalTaxAmt += itemTax;
 
-    doc.text(formatCurrency(val), 12, taxY);
-    doc.text(`${cgstR}%`, 28, taxY);
-    doc.text(formatCurrency(amt), 42, taxY);
-    doc.text(`${sgstR}%`, 56, taxY);
-    doc.text(formatCurrency(amt), 68, taxY);
-    doc.text(formatCurrency(itemTax), 90, taxY);
+  // Group ALL products by their GST rate so the totals are correct regardless
+  // of item count, while the printed rows stay compact (one row per rate).
+  const rateGroups = new Map<string, { val: number; cgstR: number; sgstR: number }>();
+  data.products.forEach((p) => {
+    const val = p.value || p.totalPrice;
+    const cgstR = p.cgstRate ?? 2.5;
+    const sgstR = p.sgstRate ?? 2.5;
+    const key = `${cgstR}|${sgstR}`;
+    const existing = rateGroups.get(key);
+    if (existing) {
+      existing.val += val;
+    } else {
+      rateGroups.set(key, { val, cgstR, sgstR });
+    }
+  });
+
+  let totalTaxAmt = 0;
+  Array.from(rateGroups.values()).forEach((group) => {
+    const cgstAmt = group.val * (group.cgstR / 100);
+    const sgstAmt = group.val * (group.sgstR / 100);
+    totalTaxAmt += cgstAmt + sgstAmt;
+
+    doc.text(formatCurrency(group.val), 12, taxY);
+    doc.text(`${group.cgstR}%`, 28, taxY);
+    doc.text(formatCurrency(cgstAmt), 42, taxY);
+    doc.text(`${group.sgstR}%`, 56, taxY);
+    doc.text(formatCurrency(sgstAmt), 68, taxY);
+    doc.text(formatCurrency(cgstAmt + sgstAmt), 90, taxY);
     taxY += 4;
   });
 

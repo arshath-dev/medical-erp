@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Search, Filter, Plus, Package, Edit, Trash2, History, X, Loader2 } from "lucide-react";
+import { Search, Plus, Package, Edit, Trash2, History, X, Loader2 } from "lucide-react";
 import { AppButton } from "../components/shared/AppButton";
 import { StatusBadge } from "../components/shared/StatusBadge";
 import { AppModal } from "../components/shared/AppModal";
@@ -144,30 +144,27 @@ function ProductHistoryOverlay({ product, onClose }: { product: Product; onClose
 export function ProductsPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
-  const { products, loading } = useProducts();
+  const { products, loading, refetch } = useProducts();
   const [search, setSearch] = useState("");
-  const [filterCategory, setFilterCategory] = useState("All");
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [historyProduct, setHistoryProduct] = useState<Product | null>(null);
 
   // Form state
   const [form, setForm] = useState({
-    name: "", category: "", costPrice: "", sellingPrice: "", stock: "", unit: "Units", gstRate: "18"
+    name: "", costPrice: "", sellingPrice: "", stock: "", batchCode: "", hsnCode: "", accessionNumber: "", gstRate: "18"
   });
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  const categories = ["All", ...Array.from(new Set(products.map((p) => p.category))).sort()];
   const filtered = products.filter(
     (p) =>
       p.isActive &&
-      (filterCategory === "All" || p.category === filterCategory) &&
       (p.name.toLowerCase().includes(search.toLowerCase()) ||
         p.id.toLowerCase().includes(search.toLowerCase()))
   );
 
   const handleAddOrEdit = async () => {
-    if (!form.name || !form.category || !form.costPrice || !form.sellingPrice || !form.gstRate) {
+    if (!form.name || !form.costPrice || !form.sellingPrice || !form.gstRate) {
       toast.error("Please fill in all required fields.");
       return;
     }
@@ -176,30 +173,33 @@ export function ProductsPage() {
       if (editingId) {
         await updateProduct(editingId, {
           name: form.name,
-          category: form.category,
           costPrice: parseFloat(form.costPrice),
           sellingPrice: parseFloat(form.sellingPrice),
           stock: parseInt(form.stock) || 0,
-          unit: form.unit,
+          batchCode: form.batchCode,
+          hsnCode: form.hsnCode,
+          accessionNumber: form.accessionNumber,
           gstRate: parseFloat(form.gstRate) || 0,
         });
         toast.success("Product updated successfully!");
       } else {
         await addProduct({
           name: form.name,
-          category: form.category,
           costPrice: parseFloat(form.costPrice),
           sellingPrice: parseFloat(form.sellingPrice),
           stock: parseInt(form.stock) || 0,
-          unit: form.unit,
+          batchCode: form.batchCode,
+          hsnCode: form.hsnCode,
+          accessionNumber: form.accessionNumber,
           isActive: true,
           gstRate: parseFloat(form.gstRate) || 0,
         });
         toast.success("Product added successfully!");
       }
-      setForm({ name: "", category: "", costPrice: "", sellingPrice: "", stock: "", unit: "Units", gstRate: "18" });
+      setForm({ name: "", costPrice: "", sellingPrice: "", stock: "", batchCode: "", hsnCode: "", accessionNumber: "", gstRate: "18" });
       setEditingId(null);
       setModalOpen(false);
+      await refetch();
     } catch {
       toast.error(editingId ? "Failed to update product." : "Failed to add product.");
     } finally {
@@ -211,11 +211,12 @@ export function ProductsPage() {
     setEditingId(product.id);
     setForm({
       name: product.name,
-      category: product.category,
       costPrice: product.costPrice.toString(),
       sellingPrice: product.sellingPrice.toString(),
       stock: product.stock.toString(),
-      unit: product.unit,
+      batchCode: product.batchCode || "",
+      hsnCode: product.hsnCode || "",
+      accessionNumber: product.accessionNumber || "",
       gstRate: (product.gstRate ?? 18).toString(),
     });
     setModalOpen(true);
@@ -226,6 +227,7 @@ export function ProductsPage() {
       try {
         await deleteProduct(id);
         toast.success("Product deleted successfully!");
+        await refetch();
       } catch {
         toast.error("Failed to delete product.");
       }
@@ -234,7 +236,7 @@ export function ProductsPage() {
 
   const handleOpenModal = () => {
     setEditingId(null);
-    setForm({ name: "", category: "", costPrice: "", sellingPrice: "", stock: "", unit: "Units", gstRate: "18" });
+    setForm({ name: "", costPrice: "", sellingPrice: "", stock: "", batchCode: "", hsnCode: "", accessionNumber: "", gstRate: "18" });
     setModalOpen(true);
   };
 
@@ -259,28 +261,11 @@ export function ProductsPage() {
         <div className="relative flex-1 max-w-sm">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
           <input
-            placeholder="Search products..."
+            placeholder="Search by product name..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-border bg-card text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
           />
-        </div>
-        <div className="flex items-center gap-2">
-          <Filter className="w-4 h-4 text-text-muted" />
-          <div className="flex gap-1.5 overflow-x-auto pb-1">
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setFilterCategory(cat)}
-                className={`px-3 py-1.5 rounded-lg text-[13px] whitespace-nowrap transition-colors cursor-pointer ${filterCategory === cat
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-muted text-text-secondary hover:bg-border"
-                  }`}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
         </div>
       </div>
 
@@ -299,7 +284,9 @@ export function ProductsPage() {
               <thead>
                 <tr className="border-b border-border bg-muted/30">
                   <th className="text-left text-[13px] text-text-muted font-medium px-6 py-3">Product</th>
-                  <th className="text-left text-[13px] text-text-muted font-medium px-6 py-3">Category</th>
+                  <th className="text-left text-[13px] text-text-muted font-medium px-6 py-3">Batch Code</th>
+                  <th className="text-left text-[13px] text-text-muted font-medium px-6 py-3">HSN Code</th>
+                  <th className="text-left text-[13px] text-text-muted font-medium px-6 py-3">Accession No.</th>
                   {isAdmin && (
                     <th className="text-left text-[13px] text-text-muted font-medium px-6 py-3">Cost Price</th>
                   )}
@@ -321,7 +308,9 @@ export function ProductsPage() {
                           <p className="text-[12px] text-text-muted">{product.id}</p>
                         </div>
                       </td>
-                      <td className="px-6 py-3.5 text-[14px] text-text-muted">{product.category}</td>
+                      <td className="px-6 py-3.5 text-[14px] text-text-muted">{product.batchCode || "—"}</td>
+                      <td className="px-6 py-3.5 text-[14px] text-text-muted">{product.hsnCode || "—"}</td>
+                      <td className="px-6 py-3.5 text-[14px] text-text-muted">{product.accessionNumber || "—"}</td>
                       {isAdmin && <td className="px-6 py-3.5 text-[14px] text-text-secondary">₹{product.costPrice}</td>}
                       <td className="px-6 py-3.5 text-[14px] text-text-primary font-medium">₹{product.sellingPrice}</td>
                       <td className="px-6 py-3.5 text-[14px] text-text-secondary">{product.gstRate ?? 18}%</td>
@@ -363,7 +352,7 @@ export function ProductsPage() {
                 })}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={isAdmin ? 8 : 7} className="py-16 text-center text-[14px] text-text-muted">
+                    <td colSpan={isAdmin ? 10 : 9} className="py-16 text-center text-[14px] text-text-muted">
                       No products found
                     </td>
                   </tr>
@@ -386,10 +375,6 @@ export function ProductsPage() {
         <div className="space-y-4">
           <AppInput label="Product Name" placeholder="e.g., Amoxicillin 500mg" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           <div className="grid grid-cols-2 gap-4">
-            <AppInput label="Category" placeholder="e.g., Antibiotics" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
-            <AppInput label="Unit" placeholder="e.g., Tablets, Box/100" value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} />
-          </div>
-          <div className="grid grid-cols-2 gap-4">
             <AppInput label="Cost Price (₹)" placeholder="0.00" type="number" value={form.costPrice} onChange={(e) => setForm({ ...form, costPrice: e.target.value })} />
             <AppInput label="Selling Price (₹)" placeholder="0.00" type="number" value={form.sellingPrice} onChange={(e) => setForm({ ...form, sellingPrice: e.target.value })} />
           </div>
@@ -397,6 +382,11 @@ export function ProductsPage() {
             <AppInput label="GST Rate (%)" placeholder="18" type="number" value={form.gstRate} onChange={(e) => setForm({ ...form, gstRate: e.target.value })} />
             <AppInput label="Stock Quantity" placeholder="0" type="number" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} />
           </div>
+          <div className="grid grid-cols-2 gap-4">
+            <AppInput label="Batch Code (optional)" placeholder="e.g., BATCH-2026-001" value={form.batchCode} onChange={(e) => setForm({ ...form, batchCode: e.target.value })} />
+            <AppInput label="HSN Code (optional)" placeholder="e.g., 3005" value={form.hsnCode} onChange={(e) => setForm({ ...form, hsnCode: e.target.value })} />
+          </div>
+          <AppInput label="Accession Number (optional)" placeholder="e.g., ACC-2026-001" value={form.accessionNumber} onChange={(e) => setForm({ ...form, accessionNumber: e.target.value })} />
           <div className="flex justify-end gap-3 pt-4">
             <AppButton variant="ghost" onClick={() => setModalOpen(false)}>Cancel</AppButton>
             <AppButton onClick={handleAddOrEdit} disabled={saving}>

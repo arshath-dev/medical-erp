@@ -1,9 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
     collection,
     query,
     orderBy,
-    onSnapshot,
+    getDocs,
     addDoc,
     updateDoc,
     doc,
@@ -14,11 +14,12 @@ import { db } from "../config/firebase";
 export interface Product {
     id: string;
     name: string;
-    category: string;
     costPrice: number;
     sellingPrice: number;
     stock: number;
-    unit: string;
+    batchCode?: string;
+    hsnCode?: string;
+    accessionNumber?: string;
     isActive: boolean;
     gstRate: number; // e.g. 5, 12, 18
 }
@@ -27,16 +28,18 @@ export function useProducts() {
     const [products, setProducts] = useState<Product[]>([]);
     const [loading, setLoading] = useState(true);
 
-    useEffect(() => {
+    const refetch = useCallback(async () => {
         const q = query(collection(db, "products"), orderBy("name"));
-        const unsubscribe = onSnapshot(q, (snap) => {
-            setProducts(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Product)));
-            setLoading(false);
-        });
-        return () => unsubscribe();
+        const snap = await getDocs(q);
+        setProducts(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Product)));
     }, []);
 
-    return { products, loading };
+    useEffect(() => {
+        setLoading(true);
+        refetch().finally(() => setLoading(false));
+    }, [refetch]);
+
+    return { products, loading, refetch };
 }
 
 export async function addProduct(data: Omit<Product, "id">) {

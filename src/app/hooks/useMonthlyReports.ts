@@ -1,10 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
     collection,
     query,
     where,
     orderBy,
-    onSnapshot,
+    getDocs,
     doc,
     updateDoc,
 } from "firebase/firestore";
@@ -52,7 +52,7 @@ export function useMonthlyReports(employeeId?: string, month?: string) {
     const [reports, setReports] = useState<MonthlyReport[]>([]);
     const [loading, setLoading] = useState(true);
 
-    useEffect(() => {
+    const refetch = useCallback(async () => {
         const conditions = [];
         if (employeeId) conditions.push(where("employeeId", "==", employeeId));
         if (month) conditions.push(where("month", "==", month));
@@ -62,15 +62,16 @@ export function useMonthlyReports(employeeId?: string, month?: string) {
             ...conditions,
             orderBy("month", "desc")
         );
-
-        const unsubscribe = onSnapshot(q, (snap) => {
-            setReports(snap.docs.map((d) => ({ id: d.id, ...d.data() } as MonthlyReport)));
-            setLoading(false);
-        });
-        return () => unsubscribe();
+        const snap = await getDocs(q);
+        setReports(snap.docs.map((d) => ({ id: d.id, ...d.data() } as MonthlyReport)));
     }, [employeeId, month]);
 
-    return { reports, loading };
+    useEffect(() => {
+        setLoading(true);
+        refetch().finally(() => setLoading(false));
+    }, [refetch]);
+
+    return { reports, loading, refetch };
 }
 
 export async function creditSalary(

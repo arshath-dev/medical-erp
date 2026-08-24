@@ -202,7 +202,7 @@ function HospitalDetailOverlay({ hospital, onClose }: { hospital: Hospital; onCl
 
 export function HospitalsPage() {
   const { user } = useAuth();
-  const { hospitals, loading } = useHospitals();
+  const { hospitals, loading, refetch } = useHospitals();
   const [search, setSearch] = useState("");
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [selectedHospital, setSelectedHospital] = useState<Hospital | null>(null);
@@ -232,6 +232,7 @@ export function HospitalsPage() {
       setForm({ name: "", contactPerson: "", city: "", type: "Multi-Specialty", contact: "", address: "", status: "Active" });
       setEditingId(null);
       setAddModalOpen(false);
+      await refetch();
     } catch { toast.error(editingId ? "Failed to update hospital." : "Failed to add hospital."); } finally { setSaving(false); }
   };
 
@@ -256,6 +257,7 @@ export function HospitalsPage() {
       try {
         await deleteHospital(id);
         toast.success("Hospital removed!");
+        await refetch();
       } catch {
         toast.error("Failed to remove hospital.");
       }

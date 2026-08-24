@@ -1,14 +1,16 @@
 import { useState, useEffect } from "react";
-import { Search, Plus, X, Package, Building2, User, Calendar, Receipt, TrendingUp, ChevronRight, Loader2 } from "lucide-react";
+import { Search, Plus, X, Package, Building2, User, Calendar, Receipt, TrendingUp, ChevronRight, Loader2, Ban } from "lucide-react";
 import { formatDate } from "../utils/dateFormat";
 import { AppButton } from "../components/shared/AppButton";
+import { StatusBadge } from "../components/shared/StatusBadge";
 import { useAuth } from "../context/AuthContext";
 import { Link } from "react-router";
 import { motion, AnimatePresence } from "motion/react";
-import { useOrders, type Order } from "../hooks/useOrders";
+import { useOrders, cancelOrder, type Order } from "../hooks/useOrders";
 import { ShimmerLoader } from "../components/shared/ShimmerLoader";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "../config/firebase";
+import { Toaster, toast } from "sonner";
 
 interface OrderItem {
   id: string;
@@ -233,9 +235,26 @@ function OrderDetailOverlay({
 export function OrdersPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
-  const { orders, loading } = useOrders(isAdmin ? undefined : user?.id);
+  const { orders, loading, refetch } = useOrders(isAdmin ? undefined : user?.id);
   const [search, setSearch] = useState("");
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+
+  const handleCancel = async (e: React.MouseEvent, order: Order) => {
+    e.stopPropagation();
+    if (!user) return;
+    if (!confirm(`Cancel the order for ${order.hospitalName}? This restores stock and reverses revenue/incentive impact. This cannot be undone.`)) return;
+    setCancellingId(order.id);
+    try {
+      await cancelOrder(order.id, user.id, user.name);
+      toast.success("Order cancelled.");
+      await refetch();
+    } catch (e: any) {
+      toast.error(e.message || "Failed to cancel order.");
+    } finally {
+      setCancellingId(null);
+    }
+  };
 
   const filtered = orders.filter(
     (o) =>
@@ -246,6 +265,7 @@ export function OrdersPage() {
 
   return (
     <div className="space-y-6">
+      <Toaster richColors position="top-right" />
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -292,15 +312,18 @@ export function OrdersPage() {
                   <th className="text-left text-[13px] text-text-muted font-medium px-5 py-3">GST</th>
                   <th className="text-left text-[13px] text-text-muted font-medium px-5 py-3">Total</th>
                   <th className="text-left text-[13px] text-text-muted font-medium px-5 py-3">Date</th>
+                  <th className="text-left text-[13px] text-text-muted font-medium px-5 py-3">Status</th>
                   <th className="text-right text-[13px] text-text-muted font-medium px-5 py-3"></th>
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((order) => (
+                {filtered.map((order) => {
+                  const isCancelled = order.status === "Cancelled";
+                  return (
                   <tr
                     key={order.id}
                     onClick={() => setSelectedOrder(order)}
-                    className="border-b border-border last:border-b-0 hover:bg-muted/30 transition-colors cursor-pointer group"
+                    className={`border-b border-border last:border-b-0 hover:bg-muted/30 transition-colors cursor-pointer group ${isCancelled ? "opacity-50" : ""}`}
                   >
                     <td className="px-5 py-3.5 text-[14px] text-text-primary font-medium">
                       {order.hospitalName}
@@ -320,14 +343,29 @@ export function OrdersPage() {
                     <td className="px-5 py-3.5 text-[14px] text-text-muted">
                       {formatDate(order.date)}
                     </td>
-                    <td className="px-5 py-3.5 text-right">
-                      <ChevronRight className="w-4 h-4 text-text-muted inline-block opacity-0 group-hover:opacity-100 transition-opacity" />
+                    <td className="px-5 py-3.5">
+                      <StatusBadge label={isCancelled ? "Cancelled" : "Active"} variant={isCancelled ? "error" : "success"} />
+                    </td>
+                    <td className="px-5 py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
+                      {isAdmin && !isCancelled ? (
+                        <button
+                          onClick={(e) => handleCancel(e, order)}
+                          disabled={cancellingId === order.id}
+                          className="w-8 h-8 rounded-lg inline-flex items-center justify-center hover:bg-destructive-soft text-text-muted hover:text-destructive transition-colors cursor-pointer disabled:opacity-50"
+                          title="Cancel Order"
+                        >
+                          {cancellingId === order.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Ban className="w-4 h-4" />}
+                        </button>
+                      ) : (
+                        <ChevronRight className="w-4 h-4 text-text-muted inline-block opacity-0 group-hover:opacity-100 transition-opacity" />
+                      )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="py-16 text-center text-[14px] text-text-muted">
+                    <td colSpan={8} className="py-16 text-center text-[14px] text-text-muted">
                       No orders found
                     </td>
                   </tr>

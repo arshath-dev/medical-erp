@@ -1,5 +1,5 @@
 import { useState, useCallback } from "react";
-import { Search, Filter, Download, FileText, ExternalLink, Share2, Eye, Loader2, CheckCircle2 } from "lucide-react";
+import { Search, Filter, Download, FileText, ExternalLink, Share2, Eye, Loader2, CheckCircle2, Ban } from "lucide-react";
 import { StatusBadge } from "../components/shared/StatusBadge";
 import { AppButton } from "../components/shared/AppButton";
 import { InvoicePreviewModal } from "../components/shared/InvoicePreviewModal";
@@ -7,7 +7,9 @@ import { downloadInvoice, openInvoiceInNewTab } from "../components/shared/Invoi
 import type { InvoiceData } from "../components/shared/InvoicePDF";
 import { motion } from "motion/react";
 import { useAuth } from "../context/AuthContext";
-import { useInvoices, recordPayment, type Invoice } from "../hooks/useInvoices";
+import { useInvoices, type Invoice } from "../hooks/useInvoices";
+import { recordInvoicePayment } from "../hooks/useTallyTransactions";
+import { cancelOrder } from "../hooks/useOrders";
 import { AppModal } from "../components/shared/AppModal";
 import { AppInput } from "../components/shared/AppInput";
 import { ShimmerLoader } from "../components/shared/ShimmerLoader";
@@ -19,12 +21,13 @@ const statusMap: Record<string, "success" | "warning" | "error" | "info"> = {
   "Partially Paid": "info",
   Unpaid: "warning",
   Overdue: "error",
+  Cancelled: "error",
 };
 
 export function InvoicesPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
-  const { invoices, loading } = useInvoices(isAdmin ? undefined : user?.id);
+  const { invoices, loading, refetch } = useInvoices(isAdmin ? undefined : user?.id);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -34,10 +37,18 @@ export function InvoicesPage() {
 
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [selectedInvoiceForPayment, setSelectedInvoiceForPayment] = useState<Invoice | null>(null);
-  const [paymentForm, setPaymentForm] = useState({ amount: "", method: "Bank Transfer", note: "" });
+  const [paymentForm, setPaymentForm] = useState({
+    date: new Date().toISOString().split("T")[0],
+    particulars: "",
+    vchType: "Receipt",
+    vchNo: "",
+    debit: "",
+    credit: "",
+  });
   const [recordingPayment, setRecordingPayment] = useState(false);
 
-  const statuses = ["All", "Paid", "Partially Paid", "Unpaid", "Overdue"];
+  const statuses = ["All", "Paid", "Partially Paid", "Unpaid", "Overdue", "Cancelled"];
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const filtered = invoices.filter(
     (inv) =>
@@ -65,6 +76,14 @@ export function InvoicesPage() {
         unitBasePrice: i.lineBaseValue,
         unitTax: i.lineTax,
         totalPrice: i.lineRevenue,
+        rate: i.sellingPriceSnapshot,
+        value: i.lineBaseValue,
+        gstRate: i.gstRateSnapshot,
+        cgstRate: i.gstRateSnapshot != null ? i.gstRateSnapshot / 2 : undefined,
+        sgstRate: i.gstRateSnapshot != null ? i.gstRateSnapshot / 2 : undefined,
+        batchNo: i.batchNo,
+        hsn: i.hsnCode,
+        accessionNumber: i.accessionNumber,
       })),
       subtotal: invoice.invoiceSnapshot.subtotal,
       taxAmount: invoice.invoiceSnapshot.taxAmount,
@@ -94,33 +113,59 @@ export function InvoicesPage() {
 
   const openPaymentModal = (invoice: Invoice) => {
     setSelectedInvoiceForPayment(invoice);
-    const balance = invoice.invoiceSnapshot.grandTotal - (invoice.amountPaid || 0);
-    setPaymentForm({ amount: balance.toString(), method: "Bank Transfer", note: "" });
+    setPaymentForm({
+      date: new Date().toISOString().split("T")[0],
+      particulars: `Payment received — ${invoice.invoiceSnapshot.hospitalName}`,
+      vchType: "Receipt",
+      vchNo: "",
+      debit: "",
+      credit: invoice.invoiceSnapshot.grandTotal.toString(),
+    });
     setPaymentModalOpen(true);
   };
 
   const submitPayment = async () => {
-    if (!selectedInvoiceForPayment) return;
-    const amount = parseFloat(paymentForm.amount);
-    if (isNaN(amount) || amount <= 0) {
-      toast.error("Enter a valid amount.");
+    if (!selectedInvoiceForPayment || !user) return;
+    if (!paymentForm.date || !paymentForm.particulars || !paymentForm.vchType) {
+      toast.error("Fill in Date, Particulars, and VCH Type.");
+      return;
+    }
+    const debit = parseFloat(paymentForm.debit) || 0;
+    const credit = parseFloat(paymentForm.credit) || 0;
+    if (debit <= 0 && credit <= 0) {
+      toast.error("Enter a Debit or Credit amount.");
       return;
     }
     setRecordingPayment(true);
     try {
-      await recordPayment(
-        selectedInvoiceForPayment.id,
-        selectedInvoiceForPayment.hospitalId,
-        amount,
-        paymentForm.method,
-        paymentForm.note
+      await recordInvoicePayment(
+        selectedInvoiceForPayment,
+        { date: paymentForm.date, particulars: paymentForm.particulars, vchType: paymentForm.vchType, vchNo: paymentForm.vchNo, debit, credit },
+        user.id,
+        user.name
       );
-      toast.success("Payment recorded successfully!");
+      toast.success("Invoice marked Paid and transaction recorded!");
       setPaymentModalOpen(false);
+      await refetch();
     } catch (e: any) {
       toast.error(e.message || "Failed to record payment");
     } finally {
       setRecordingPayment(false);
+    }
+  };
+
+  const handleCancelInvoice = async (invoice: Invoice) => {
+    if (!user) return;
+    if (!confirm(`Cancel this invoice for ${invoice.invoiceSnapshot.hospitalName}? This also cancels the underlying order, restores stock, and reverses revenue/incentive impact. This cannot be undone.`)) return;
+    setCancellingId(invoice.id);
+    try {
+      await cancelOrder(invoice.orderId, user.id, user.name);
+      toast.success("Invoice and order cancelled.");
+      await refetch();
+    } catch (e: any) {
+      toast.error(e.message || "Failed to cancel invoice.");
+    } finally {
+      setCancellingId(null);
     }
   };
 
@@ -210,7 +255,7 @@ export function InvoicesPage() {
                       <td className="px-5 py-3.5">
                         <div className="flex items-center gap-2">
                           <StatusBadge label={inv.status} variant={statusMap[inv.status] as any} />
-                          {isAdmin && inv.status !== "Paid" && (
+                          {isAdmin && inv.status !== "Paid" && inv.status !== "Cancelled" && (
                             <button
                               onClick={() => openPaymentModal(inv)}
                               className="w-7 h-7 rounded-lg flex items-center justify-center bg-primary-soft hover:bg-primary text-primary hover:text-white transition-colors cursor-pointer"
@@ -250,6 +295,16 @@ export function InvoicesPage() {
                           >
                             <ExternalLink className="w-4 h-4" />
                           </button>
+                          {isAdmin && !(inv.amountPaid || 0) && inv.status !== "Cancelled" && (
+                            <button
+                              onClick={() => handleCancelInvoice(inv)}
+                              disabled={cancellingId === inv.id}
+                              className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-destructive-soft text-text-muted hover:text-destructive transition-colors cursor-pointer disabled:opacity-50"
+                              title="Cancel Invoice"
+                            >
+                              {cancellingId === inv.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Ban className="w-4 h-4" />}
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -285,7 +340,7 @@ export function InvoicesPage() {
 
                   <div className="flex items-center gap-2 pt-1">
                     {isAdmin && inv.status !== "Paid" && (
-                      <AppButton variant="success" size="sm" className="flex-1" onClick={() => handleMarkPaid(inv)}>
+                      <AppButton variant="success" size="sm" className="flex-1" onClick={() => openPaymentModal(inv)}>
                         <CheckCircle2 className="w-3.5 h-3.5" /> Mark Paid
                       </AppButton>
                     )}
@@ -321,41 +376,35 @@ export function InvoicesPage() {
         loading={false}
       />
 
-      {/* Record Payment Modal */}
-      <AppModal open={paymentModalOpen} onClose={() => setPaymentModalOpen(false)} title="Record Payment">
+      {/* Mark Paid — Tally Transaction Entry Modal */}
+      <AppModal open={paymentModalOpen} onClose={() => setPaymentModalOpen(false)} title="Mark Invoice Paid">
         <div className="space-y-4">
           <div className="p-3 bg-muted/20 border border-border rounded-xl">
             <div className="flex justify-between text-[13px]">
-              <span className="text-text-muted">Total Invoice Amount</span>
+              <span className="text-text-muted">Invoice Total</span>
               <span className="font-medium text-text-primary">₹{selectedInvoiceForPayment?.invoiceSnapshot.grandTotal.toLocaleString("en-IN")}</span>
             </div>
-            <div className="flex justify-between text-[13px] mt-1">
-              <span className="text-text-muted">Amount Paid So Far</span>
-              <span className="font-medium text-success">₹{(selectedInvoiceForPayment?.amountPaid || 0).toLocaleString("en-IN")}</span>
-            </div>
-            <div className="flex justify-between text-[14px] font-semibold mt-2 pt-2 border-t border-border">
-              <span className="text-text-primary">Remaining Balance</span>
-              <span className="text-warning">₹{((selectedInvoiceForPayment?.invoiceSnapshot.grandTotal || 0) - (selectedInvoiceForPayment?.amountPaid || 0)).toLocaleString("en-IN")}</span>
-            </div>
-          </div>
-          
-          <AppInput label="Payment Amount (₹)" placeholder="0.00" type="number" value={paymentForm.amount} onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })} />
-          
-          <div className="space-y-1.5">
-            <label className="text-[13px] text-text-secondary">Payment Method</label>
-            <select value={paymentForm.method} onChange={(e) => setPaymentForm({ ...paymentForm, method: e.target.value })} className="w-full px-4 py-2.5 rounded-xl border border-border bg-card text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20 appearance-none">
-              <option>Bank Transfer</option>
-              <option>UPI</option>
-              <option>Cash</option>
-              <option>Cheque</option>
-            </select>
           </div>
 
-          <AppInput label="Notes (Optional)" placeholder="Transaction ID, Cheque No, etc." value={paymentForm.note} onChange={(e) => setPaymentForm({ ...paymentForm, note: e.target.value })} />
+          <p className="text-[12px] text-text-muted">Enter the accounting entry for this payment. It will be saved to the Tally Report.</p>
+
+          <div className="grid grid-cols-2 gap-4">
+            <AppInput label="Date" type="date" value={paymentForm.date} onChange={(e) => setPaymentForm({ ...paymentForm, date: e.target.value })} />
+            <AppInput label="VCH Type" placeholder="e.g., Receipt" value={paymentForm.vchType} onChange={(e) => setPaymentForm({ ...paymentForm, vchType: e.target.value })} />
+          </div>
+
+          <AppInput label="Particulars" placeholder="e.g., Cash" value={paymentForm.particulars} onChange={(e) => setPaymentForm({ ...paymentForm, particulars: e.target.value })} />
+
+          <AppInput label="VCH No." placeholder="e.g., 13" value={paymentForm.vchNo} onChange={(e) => setPaymentForm({ ...paymentForm, vchNo: e.target.value })} />
+
+          <div className="grid grid-cols-2 gap-4">
+            <AppInput label="Debit (₹)" placeholder="0.00" type="number" value={paymentForm.debit} onChange={(e) => setPaymentForm({ ...paymentForm, debit: e.target.value })} />
+            <AppInput label="Credit (₹)" placeholder="0.00" type="number" value={paymentForm.credit} onChange={(e) => setPaymentForm({ ...paymentForm, credit: e.target.value })} />
+          </div>
 
           <div className="flex justify-end gap-3 pt-4">
             <AppButton variant="ghost" onClick={() => setPaymentModalOpen(false)}>Cancel</AppButton>
-            <AppButton onClick={submitPayment} disabled={recordingPayment}>{recordingPayment ? "Saving..." : "Record Payment"}</AppButton>
+            <AppButton onClick={submitPayment} disabled={recordingPayment}>{recordingPayment ? "Saving..." : "Mark Paid"}</AppButton>
           </div>
         </div>
       </AppModal>

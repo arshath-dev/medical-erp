@@ -72,9 +72,9 @@ export function EmployeeDashboard() {
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
     .slice(0, 5)
     .map((o) => {
-      const sub = o.subtotal ? o.subtotal : Math.round(o.totalRevenue / 1.18);
-      const tax = o.totalTax ? o.totalTax : Math.round(o.totalRevenue - sub);
-      const total = o.totalRevenue || o.amount;
+      const sub = o.subtotal ?? o.totalRevenue ?? 0;
+      const tax = o.totalTax ?? 0;
+      const total = o.amount ?? (sub + tax);
 
       return {
         id: o.id,

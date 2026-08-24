@@ -1,12 +1,11 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
     collection,
     query,
     orderBy,
     where,
-    onSnapshot,
+    getDocs,
     doc,
-    getDoc,
     runTransaction
 } from "firebase/firestore";
 import { db } from "../config/firebase";
@@ -18,22 +17,29 @@ export interface Order {
     employeeId: string;
     employeeName: string;
     month: string;
-    amount: number;
-    subtotal: number;
-    totalTax: number;
-    totalCost: number;
-    totalRevenue: number;
-    totalProfit: number;
+    amount: number; // Grand total incl. GST (what the hospital owes)
+    subtotal: number; // Taxable/selling value excl. GST
+    totalTax: number; // CGST + SGST combined
+    totalCgst: number;
+    totalSgst: number;
+    totalCost: number; // Actual cost value (cost price x qty)
+    totalRevenue: number; // Selling value excl. GST — the "Revenue" metric (= subtotal)
+    totalProfit: number; // totalRevenue - totalCost
+    totalQuantity: number;
     isLocked: boolean;
     date: string;
     createdAt: string;
+    status?: "Cancelled";
+    cancelledAt?: string;
+    cancelledBy?: string;
+    cancelledByName?: string;
 }
 
 export function useOrders(employeeId?: string) {
     const [orders, setOrders] = useState<Order[]>([]);
     const [loading, setLoading] = useState(true);
 
-    useEffect(() => {
+    const refetch = useCallback(async () => {
         let q;
         if (employeeId) {
             q = query(
@@ -44,15 +50,16 @@ export function useOrders(employeeId?: string) {
         } else {
             q = query(collection(db, "orders"), orderBy("createdAt", "desc"));
         }
-
-        const unsubscribe = onSnapshot(q, (snap) => {
-            setOrders(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Order)));
-            setLoading(false);
-        });
-        return () => unsubscribe();
+        const snap = await getDocs(q);
+        setOrders(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Order)));
     }, [employeeId]);
 
-    return { orders, loading };
+    useEffect(() => {
+        setLoading(true);
+        refetch().finally(() => setLoading(false));
+    }, [refetch]);
+
+    return { orders, loading, refetch };
 }
 
 export async function createOrder(
@@ -60,46 +67,60 @@ export async function createOrder(
     hospitalName: string,
     employeeId: string,
     employeeName: string,
-    lines: { productId: string; productName: string; costPrice: number; sellingPrice: number; quantity: number; gstRate: number }[]
+    lines: { productId: string; productName: string; costPrice: number; sellingPrice: number; quantity: number; gstRate: number; batchCode?: string; hsnCode?: string; accessionNumber?: string }[]
 ) {
     const now = new Date();
     const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
     const date = now.toISOString().split("T")[0];
     const timestampStr = now.toISOString();
 
-    let totalRevenue = 0; // Grand total (inclusive of GST)
-    let subtotal = 0;
-    let totalTax = 0;
+    // GST-exclusive model: sellingPrice is the taxable value; CGST/SGST are added on top.
+    let subtotal = 0; // Sum of taxable values = Revenue (selling value, excl. GST)
+    let totalCgst = 0;
+    let totalSgst = 0;
 
     const invoiceItems: any[] = [];
 
     lines.forEach(l => {
-        const lineTotal = l.sellingPrice * l.quantity; // We assume sellingPrice is inclusive of GST for the UI
-        const lineBaseValue = lineTotal / (1 + (l.gstRate / 100)); // Remove GST to get base value
-        const lineTax = lineTotal - lineBaseValue;
+        const lineTaxableValue = l.sellingPrice * l.quantity;
+        const lineCgst = lineTaxableValue * (l.gstRate / 200);
+        const lineSgst = lineTaxableValue * (l.gstRate / 200);
 
-        totalRevenue += lineTotal;
-        subtotal += lineBaseValue;
-        totalTax += lineTax;
+        subtotal += lineTaxableValue;
+        totalCgst += lineCgst;
+        totalSgst += lineSgst;
+
+        const lineCost = l.costPrice * l.quantity;
 
         invoiceItems.push({
             name: l.productName,
             qty: l.quantity,
             sellingPriceSnapshot: l.sellingPrice,
-            lineRevenue: Math.round(lineTotal),
-            lineBaseValue: Math.round(lineBaseValue),
-            lineTax: Math.round(lineTax),
-            gstRateSnapshot: l.gstRate
+            lineRevenue: Math.round(lineTaxableValue),
+            lineBaseValue: Math.round(lineTaxableValue),
+            lineCgst: Math.round(lineCgst),
+            lineSgst: Math.round(lineSgst),
+            lineTax: Math.round(lineCgst + lineSgst),
+            lineCost: Math.round(lineCost),
+            lineProfit: Math.round(lineTaxableValue - lineCost),
+            gstRateSnapshot: l.gstRate,
+            batchNo: l.batchCode || "",
+            hsnCode: l.hsnCode || "",
+            accessionNumber: l.accessionNumber || "",
         });
     });
 
     const totalCost = lines.reduce((s, l) => s + l.costPrice * l.quantity, 0);
+    const totalQuantity = lines.reduce((s, l) => s + l.quantity, 0);
+
+    subtotal = Math.round(subtotal);
+    totalCgst = Math.round(totalCgst);
+    totalSgst = Math.round(totalSgst);
+    const totalTax = totalCgst + totalSgst;
+    const grandTotal = subtotal + totalTax; // What the hospital owes (incl. GST)
+    const totalRevenue = subtotal; // Revenue = selling value, excl. GST
     const totalProfit = subtotal - totalCost;
 
-    totalRevenue = Math.round(totalRevenue);
-    subtotal = Math.round(subtotal);
-    totalTax = Math.round(totalTax);
-    
     // We will do a transaction to atomcially update hospital + monthly report and create the order + invoice
     return await runTransaction(db, async (transaction) => {
         // --- 1. PRE-FETCH ALL DOCUMENTS ---
@@ -143,12 +164,15 @@ export async function createOrder(
             employeeId,
             employeeName,
             month,
-            amount: totalRevenue,
+            amount: grandTotal,
             totalRevenue: totalRevenue,
             subtotal: subtotal,
             totalTax: totalTax,
+            totalCgst,
+            totalSgst,
             totalCost,
             totalProfit: Math.round(totalProfit),
+            totalQuantity,
             isLocked: false,
             date,
             createdAt: timestampStr,
@@ -157,8 +181,9 @@ export async function createOrder(
 
         // 2b. Write order items
         lines.forEach(line => {
-            const lineTotal = line.sellingPrice * line.quantity;
-            const lineBaseValue = lineTotal / (1 + (line.gstRate / 100));
+            const lineTaxableValue = line.sellingPrice * line.quantity;
+            const lineCgst = lineTaxableValue * (line.gstRate / 200);
+            const lineSgst = lineTaxableValue * (line.gstRate / 200);
 
             const orderItemRef = doc(collection(db, "orders", orderRef.id, "orderItems"));
             transaction.set(orderItemRef, {
@@ -168,11 +193,16 @@ export async function createOrder(
                 sellingPriceSnapshot: line.sellingPrice,
                 quantity: line.quantity,
                 gstRateSnapshot: line.gstRate,
-                lineRevenue: Math.round(lineTotal),
-                lineBaseValue: Math.round(lineBaseValue),
-                lineTax: Math.round(lineTotal - lineBaseValue),
+                batchNo: line.batchCode || "",
+                hsnCode: line.hsnCode || "",
+                accessionNumber: line.accessionNumber || "",
+                lineRevenue: Math.round(lineTaxableValue),
+                lineBaseValue: Math.round(lineTaxableValue),
+                lineCgst: Math.round(lineCgst),
+                lineSgst: Math.round(lineSgst),
+                lineTax: Math.round(lineCgst + lineSgst),
                 lineCost: line.costPrice * line.quantity,
-                lineProfit: Math.round(lineBaseValue - (line.costPrice * line.quantity)),
+                lineProfit: Math.round(lineTaxableValue - (line.costPrice * line.quantity)),
             });
         });
 
@@ -185,7 +215,7 @@ export async function createOrder(
                 lifetimeTotalOrders: (h.lifetimeTotalOrders || 0) + 1,
                 totalOrders: (h.totalOrders || 0) + 1,
                 lastOrderDate: date,
-                outstandingAmount: (h.outstandingAmount || 0) + totalRevenue
+                outstandingAmount: (h.outstandingAmount || 0) + grandTotal
             });
         }
 
@@ -245,7 +275,9 @@ export async function createOrder(
                 items: invoiceItems,
                 subtotal: subtotal,
                 taxAmount: totalTax,
-                grandTotal: totalRevenue,
+                cgstAmount: totalCgst,
+                sgstAmount: totalSgst,
+                grandTotal: grandTotal,
             },
             invoiceDate: date,
             dueDate,
@@ -267,5 +299,98 @@ export async function createOrder(
         });
 
         return orderRef.id;
+    });
+}
+
+/**
+ * Cancels an order + its linked invoice together (they're 1:1, created atomically
+ * by createOrder). Reverses everything createOrder did: restores stock, subtracts
+ * back out of hospital lifetime stats + outstandingAmount, and subtracts back out
+ * of the employee's monthlyReports totals for that month.
+ *
+ * Blocked if the invoice already has a payment recorded (amountPaid > 0) — cancelling
+ * a settled/partially-settled invoice would silently corrupt realized revenue and
+ * orphan its Tally transaction. Also blocked if that month's payroll has already been
+ * credited/paid/locked, to avoid clawing back money already paid out to an employee.
+ */
+export async function cancelOrder(orderId: string, cancelledBy: string, cancelledByName: string) {
+    const invoicesSnap = await getDocs(query(collection(db, "invoices"), where("orderId", "==", orderId)));
+    if (invoicesSnap.empty) throw new Error("Linked invoice not found.");
+    const invoiceRef = invoicesSnap.docs[0].ref;
+
+    const orderItemsSnap = await getDocs(collection(db, "orders", orderId, "orderItems"));
+    const now = new Date().toISOString();
+
+    await runTransaction(db, async (transaction) => {
+        // --- 1. PRE-FETCH ALL DOCUMENTS ---
+        const orderRef = doc(db, "orders", orderId);
+        const orderSnap = await transaction.get(orderRef);
+        if (!orderSnap.exists()) throw new Error("Order not found.");
+        const order = orderSnap.data() as Order;
+        if (order.status === "Cancelled") throw new Error("Order is already cancelled.");
+
+        const invoiceSnap = await transaction.get(invoiceRef);
+        if (!invoiceSnap.exists()) throw new Error("Linked invoice not found.");
+        const invoice = invoiceSnap.data();
+        if ((invoice.amountPaid || 0) > 0) {
+            throw new Error("Cannot cancel — this invoice already has a payment recorded.");
+        }
+
+        const hospitalRef = doc(db, "hospitals", order.hospitalId);
+        const hospitalSnap = await transaction.get(hospitalRef);
+
+        const reportId = `${order.employeeId}_${order.month}`;
+        const reportRef = doc(db, "monthlyReports", reportId);
+        const reportSnap = await transaction.get(reportRef);
+        if (reportSnap.exists()) {
+            const r = reportSnap.data();
+            if (r.salaryCredited || r.incentivePaid || r.isLocked) {
+                throw new Error("Cannot cancel — payroll for this employee's month has already been processed.");
+            }
+        }
+
+        const productRefs = orderItemsSnap.docs.map((d) => doc(db, "products", d.data().productId));
+        const productSnaps = await Promise.all(productRefs.map((ref) => transaction.get(ref)));
+
+        // --- 2. WRITES ---
+        transaction.update(orderRef, {
+            status: "Cancelled",
+            cancelledAt: now,
+            cancelledBy,
+            cancelledByName,
+        });
+
+        transaction.update(invoiceRef, { status: "Cancelled" });
+
+        if (hospitalSnap.exists()) {
+            const h = hospitalSnap.data();
+            transaction.update(hospitalRef, {
+                lifetimeRevenue: Math.max(0, (h.lifetimeRevenue || 0) - order.totalRevenue),
+                lifetimeProfit: (h.lifetimeProfit || 0) - order.totalProfit,
+                lifetimeTotalOrders: Math.max(0, (h.lifetimeTotalOrders || 0) - 1),
+                totalOrders: Math.max(0, (h.totalOrders || 0) - 1),
+                outstandingAmount: Math.max(0, (h.outstandingAmount || 0) - order.amount),
+            });
+        }
+
+        if (reportSnap.exists()) {
+            const r = reportSnap.data();
+            const newTotalProfit = (r.totalProfit || 0) - order.totalProfit;
+            transaction.update(reportRef, {
+                totalRevenue: (r.totalRevenue || 0) - order.totalRevenue,
+                totalProfit: newTotalProfit,
+                totalOrders: Math.max(0, (r.totalOrders || 0) - 1),
+                incentiveEarned: Math.round(newTotalProfit * ((r.incentivePercentageSnapshot || 10) / 100)),
+            });
+        }
+
+        // Restore stock
+        productSnaps.forEach((snap, idx) => {
+            if (snap.exists()) {
+                const currentStock = snap.data().stock || 0;
+                const qty = orderItemsSnap.docs[idx].data().quantity || 0;
+                transaction.update(productRefs[idx], { stock: currentStock + qty });
+            }
+        });
     });
 }

@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "motion/react";
 import {
   LayoutDashboard, Users, Package, Building2, ShoppingCart,
   FileText, BarChart3, Settings, UserCircle, PlusCircle,
-  ChevronLeft, ChevronRight, X, Activity
+  ChevronLeft, ChevronRight, X
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { SidebarItem } from "./SidebarItem";
@@ -15,7 +15,7 @@ const adminNav = [
   { icon: Building2, label: "Hospitals", to: "/hospitals" },
   { icon: ShoppingCart, label: "Orders", to: "/orders" },
   { icon: FileText, label: "Invoices", to: "/invoices" },
-  { icon: BarChart3, label: "Reports", to: "/reports" },
+  { icon: BarChart3, label: "Tally Report", to: "/reports" },
   { icon: Settings, label: "Settings", to: "/settings" },
 ];
 
@@ -43,9 +43,7 @@ export function Sidebar({
     <div className="flex flex-col h-full">
       {/* Brand */}
       <div className={`flex items-center gap-3 px-4 h-16 border-b border-border shrink-0 ${isCollapsed ? "justify-center" : ""}`}>
-        <div className="w-9 h-9 rounded-xl bg-primary flex items-center justify-center shrink-0">
-          <Activity className="w-5 h-5 text-primary-foreground" />
-        </div>
+        <img src="/logo.jpeg" alt="Logo" className="w-9 h-9 rounded-xl object-cover shrink-0" />
         {!isCollapsed && (
           <div className="min-w-0">
             <p className="text-[15px] font-semibold text-text-primary tracking-tight truncate" style={{ fontFamily: "var(--font-heading)" }}>

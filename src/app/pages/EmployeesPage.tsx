@@ -40,8 +40,8 @@ function formatCurrency(val: number) {
 export function EmployeesPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
-  const { employees, payrolls, loading: employeesLoading } = useEmployees();
-  const { reports, loading: reportsLoading } = useMonthlyReports(isAdmin ? undefined : user?.id);
+  const { employees, payrolls, loading: employeesLoading, refetch: refetchEmployees } = useEmployees();
+  const { reports, loading: reportsLoading, refetch: refetchReports } = useMonthlyReports(isAdmin ? undefined : user?.id);
 
   // Generate available months dynamically
   const availableMonths = useMemo(() => {
@@ -148,6 +148,7 @@ export function EmployeesPage() {
     try {
       await updateEmployeePayroll(empId, field, value);
       toast.success(`${field === "baseSalary" ? "Salary" : "Incentive"} updated successfully.`);
+      await refetchEmployees();
     } catch (e: any) {
       console.error("Update Employee Error:", e);
       toast.error(e.message || "Failed to update employee details");
@@ -158,6 +159,7 @@ export function EmployeesPage() {
     try {
       await creditSalary(reportId, user!.id, user!.name);
       toast.success("Salary credited");
+      await refetchReports();
     } catch {
       toast.error("Failed to credit salary");
     }
@@ -167,6 +169,7 @@ export function EmployeesPage() {
     try {
       await payIncentive(reportId, user!.id, user!.name);
       toast.success("Incentive marked paid");
+      await refetchReports();
     } catch {
       toast.error("Failed to pay incentive");
     }
@@ -189,6 +192,7 @@ export function EmployeesPage() {
       setAddingRole("Sales Executive");
       setAddingSalary(35000);
       setAddingIncentive(10);
+      await refetchEmployees();
     } catch (e: any) {
       toast.error(e.message || "Failed to create employee");
     } finally {

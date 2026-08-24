@@ -1,9 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
     collection,
     query,
     orderBy,
-    onSnapshot,
+    getDocs,
     addDoc,
     updateDoc,
     doc,
@@ -34,16 +34,18 @@ export function useHospitals() {
     const [hospitals, setHospitals] = useState<Hospital[]>([]);
     const [loading, setLoading] = useState(true);
 
-    useEffect(() => {
+    const refetch = useCallback(async () => {
         const q = query(collection(db, "hospitals"), orderBy("name"));
-        const unsubscribe = onSnapshot(q, (snap) => {
-            setHospitals(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Hospital)));
-            setLoading(false);
-        });
-        return () => unsubscribe();
+        const snap = await getDocs(q);
+        setHospitals(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Hospital)));
     }, []);
 
-    return { hospitals, loading };
+    useEffect(() => {
+        setLoading(true);
+        refetch().finally(() => setLoading(false));
+    }, [refetch]);
+
+    return { hospitals, loading, refetch };
 }
 
 export async function addHospital(data: Omit<Hospital, "id" | "lifetimeRevenue" | "lifetimeProfit" | "lifetimeTotalOrders" | "outstandingAmount" | "lastOrderDate">, addedByUid: string) {

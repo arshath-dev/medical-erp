@@ -22,8 +22,11 @@ service cloud.firestore {
     // ── USERS COLLECTION ──
     match /users/{userId} {
       allow read: if isAuthenticated();
-      // Allow users to create their own initial profile (for seeding), or admins to write
-      allow create: if isOwner(userId) || isAdmin();
+      // Self-registration (public /register and /admin-register pages) may
+      // create their own doc as either "employee" or "admin" — any number
+      // of admin accounts can be self-registered. Admins can create any doc.
+      allow create: if isAdmin() ||
+        (isOwner(userId) && (request.resource.data.role == 'employee' || request.resource.data.role == 'admin'));
       allow update, delete: if isAdmin();
     }
     
@@ -71,6 +74,12 @@ service cloud.firestore {
     // NOTE: For employee queries (where employeeId == uid), the rule checks each doc individually.
     // This works correctly when the query filters by employeeId.
     match /monthlyReports/{reportId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ── TALLY TRANSACTIONS COLLECTION ──
+    // Ledger entries created when an invoice is marked Paid.
+    match /tallyTransactions/{transactionId} {
       allow read, write: if isAuthenticated();
     }
   }

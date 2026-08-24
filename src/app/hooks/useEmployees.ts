@@ -1,10 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
     collection,
     query,
     where,
     orderBy,
-    onSnapshot,
+    getDocs,
     doc,
     getDoc,
     updateDoc,
@@ -44,36 +44,21 @@ export function useEmployees(uid?: string) {
     const [payrolls, setPayrolls] = useState<Map<string, EmployeePayroll>>(new Map());
     const [loading, setLoading] = useState(true);
 
-    useEffect(() => {
+    const refetch = useCallback(async () => {
         if (uid) {
             // ── Employee mode: only fetch own data ──
-            let userDone = false;
-            let payrollDone = false;
-            const checkDone = () => { if (userDone && payrollDone) setLoading(false); };
+            const [userSnap, payrollSnap] = await Promise.all([
+                getDoc(doc(db, "users", uid)),
+                getDoc(doc(db, "employeePayroll", uid)),
+            ]);
 
-            // Subscribe to their own user doc
-            const uUnsub = onSnapshot(doc(db, "users", uid), (snap) => {
-                if (snap.exists()) {
-                    setEmployees([{ id: snap.id, ...snap.data() } as Employee]);
-                } else {
-                    setEmployees([]);
-                }
-                userDone = true;
-                checkDone();
-            });
+            setEmployees(userSnap.exists() ? [{ id: userSnap.id, ...userSnap.data() } as Employee] : []);
 
-            // Subscribe to their own payroll doc
-            const pUnsub = onSnapshot(doc(db, "employeePayroll", uid), (snap) => {
-                const map = new Map<string, EmployeePayroll>();
-                if (snap.exists()) {
-                    map.set(uid, { uid, ...snap.data() } as EmployeePayroll);
-                }
-                setPayrolls(map);
-                payrollDone = true;
-                checkDone();
-            });
-
-            return () => { uUnsub(); pUnsub(); };
+            const map = new Map<string, EmployeePayroll>();
+            if (payrollSnap.exists()) {
+                map.set(uid, { uid, ...payrollSnap.data() } as EmployeePayroll);
+            }
+            setPayrolls(map);
         } else {
             // ── Admin mode: fetch all employees + all payrolls ──
             const uq = query(
@@ -83,29 +68,22 @@ export function useEmployees(uid?: string) {
             );
             const pq = query(collection(db, "employeePayroll"));
 
-            let usersDone = false;
-            let payrollDone = false;
-            const checkDone = () => { if (usersDone && payrollDone) setLoading(false); };
+            const [usersSnap, payrollsSnap] = await Promise.all([getDocs(uq), getDocs(pq)]);
 
-            const u = onSnapshot(uq, (snap) => {
-                setEmployees(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Employee)));
-                usersDone = true;
-                checkDone();
-            });
+            setEmployees(usersSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Employee)));
 
-            const p = onSnapshot(pq, (snap) => {
-                const map = new Map<string, EmployeePayroll>();
-                snap.docs.forEach((d) => map.set(d.id, { uid: d.id, ...d.data() } as EmployeePayroll));
-                setPayrolls(map);
-                payrollDone = true;
-                checkDone();
-            });
-
-            return () => { u(); p(); };
+            const map = new Map<string, EmployeePayroll>();
+            payrollsSnap.docs.forEach((d) => map.set(d.id, { uid: d.id, ...d.data() } as EmployeePayroll));
+            setPayrolls(map);
         }
     }, [uid]);
 
-    return { employees, payrolls, loading };
+    useEffect(() => {
+        setLoading(true);
+        refetch().finally(() => setLoading(false));
+    }, [refetch]);
+
+    return { employees, payrolls, loading, refetch };
 }
 
 export async function addEmployee(

@@ -2,6 +2,7 @@
 import { initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
+import { isSupported, getAnalytics, type Analytics } from "firebase/analytics";
 
 export const firebaseConfig = {
     apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -17,3 +18,10 @@ const app = initializeApp(firebaseConfig);
 
 export const auth = getAuth(app);
 export const db = getFirestore(app);
+
+// Analytics only works in supported browser environments — guard to avoid
+// crashing in unsupported contexts (e.g. some embedded webviews).
+export let analytics: Analytics | undefined;
+isSupported().then((supported) => {
+    if (supported) analytics = getAnalytics(app);
+});

@@ -12,7 +12,7 @@ const pageTitles: Record<string, string> = {
   "/orders": "Orders",
   "/orders/create": "Create Order",
   "/invoices": "Invoices",
-  "/reports": "Reports",
+  "/reports": "Tally Report",
   "/settings": "Settings",
   "/profile": "Profile",
 };

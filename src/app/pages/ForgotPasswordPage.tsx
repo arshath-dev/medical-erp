@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { motion } from "motion/react";
-import { Activity, ArrowLeft } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { AppButton } from "../components/shared/AppButton";
 import { AppInput } from "../components/shared/AppInput";
 import { Link } from "react-router";
@@ -19,9 +19,7 @@ export function ForgotPasswordPage() {
       >
         <div className="bg-card rounded-2xl border border-border shadow-lg p-8">
           <div className="flex flex-col items-center mb-8">
-            <div className="w-12 h-12 rounded-2xl bg-primary flex items-center justify-center mb-4">
-              <Activity className="w-6 h-6 text-primary-foreground" />
-            </div>
+            <img src="/logo.jpeg" alt="Logo" className="w-16 h-16 rounded-2xl object-cover mb-4" />
             <h2 className="text-text-primary">Reset Password</h2>
             <p className="text-[14px] text-text-muted mt-1">
               {sent ? "Check your inbox for reset link" : "Enter your email to receive a reset link"}

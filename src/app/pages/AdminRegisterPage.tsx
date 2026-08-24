@@ -1,20 +1,21 @@
 import { useState } from "react";
 import { motion } from "motion/react";
-import { Activity, Eye, EyeOff, AlertCircle } from "lucide-react";
+import { Eye, EyeOff, AlertCircle } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { AppButton } from "../components/shared/AppButton";
 import { AppInput } from "../components/shared/AppInput";
 import { Link, Navigate } from "react-router";
 
-export function LoginPage() {
-  const { login, isAuthenticated, loading, authError } = useAuth();
+export function AdminRegisterPage() {
+  const { registerAdmin, isAuthenticated, loading, authError } = useAuth();
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // While Firebase is resolving the persisted session, show nothing
-  // to avoid a flash of the login form before redirecting
   if (loading) return null;
 
   if (isAuthenticated) {
@@ -23,17 +24,28 @@ export function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !password) return;
+    setFormError(null);
+    if (!name || !email || !password || !confirmPassword) return;
+    if (password !== confirmPassword) {
+      setFormError("Passwords do not match.");
+      return;
+    }
+    if (password.length < 6) {
+      setFormError("Password should be at least 6 characters.");
+      return;
+    }
     setSubmitting(true);
     try {
-      await login(email, password);
+      await registerAdmin(name, email, password);
       // Navigation handled automatically by isAuthenticated → <Navigate />
     } catch {
-      // authError is set inside login()
+      // authError is set inside registerAdmin()
     } finally {
       setSubmitting(false);
     }
   };
+
+  const displayError = formError || authError;
 
   return (
     <div className="min-h-screen bg-primary-tint flex items-center justify-center p-4">
@@ -46,18 +58,22 @@ export function LoginPage() {
         <div className="bg-card rounded-2xl border border-border shadow-lg p-8">
           {/* Brand */}
           <div className="flex flex-col items-center mb-8">
-            <div className="w-12 h-12 rounded-2xl bg-primary flex items-center justify-center mb-4">
-              <Activity className="w-6 h-6 text-primary-foreground" />
-            </div>
-            <h2 className="text-text-primary">Skandha Infix</h2>
+            <img src="/logo.jpeg" alt="Logo" className="w-16 h-16 rounded-2xl object-cover mb-4" />
+            <h2 className="text-text-primary">Create Admin Account</h2>
             <p className="text-[14px] text-text-muted mt-1">Medical Distribution ERP</p>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5">
             <AppInput
+              label="Full Name"
+              placeholder="Your full name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <AppInput
               label="Email Address"
               type="email"
-              placeholder="you@skandha.com"
+              placeholder="you@example.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
@@ -65,7 +81,7 @@ export function LoginPage() {
               <AppInput
                 label="Password"
                 type={showPw ? "text" : "password"}
-                placeholder="Enter your password"
+                placeholder="At least 6 characters"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
@@ -77,32 +93,36 @@ export function LoginPage() {
                 {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
+            <AppInput
+              label="Confirm Password"
+              type={showPw ? "text" : "password"}
+              placeholder="Re-enter your password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+            />
 
-            {authError && (
+            {displayError && (
               <motion.div
                 initial={{ opacity: 0, y: -4 }}
                 animate={{ opacity: 1, y: 0 }}
                 className="flex items-center gap-2 px-4 py-3 rounded-xl bg-destructive-soft text-destructive text-[13px]"
               >
                 <AlertCircle className="w-4 h-4 shrink-0" />
-                {authError}
+                {displayError}
               </motion.div>
             )}
 
-            <div className="flex items-center justify-between text-[13px]">
-              <label className="flex items-center gap-2 text-text-secondary cursor-pointer">
-                <input type="checkbox" className="rounded border-border accent-primary" />
-                Remember me
-              </label>
-              <Link to="/forgot-password" className="text-primary hover:text-primary-hover transition-colors">
-                Forgot password?
-              </Link>
-            </div>
-
             <AppButton type="submit" fullWidth size="lg" disabled={submitting}>
-              {submitting ? "Signing in..." : "Sign In"}
+              {submitting ? "Creating admin account..." : "Create Admin Account"}
             </AppButton>
           </form>
+
+          <p className="text-center text-[13px] text-text-muted mt-6">
+            Already an admin?{" "}
+            <Link to="/login" className="text-primary hover:text-primary-hover transition-colors">
+              Sign in
+            </Link>
+          </p>
         </div>
       </motion.div>
     </div>
