@@ -4,7 +4,8 @@
  */
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import type { TallyTransaction } from "../../hooks/useTallyTransactions";
+import type { TallyTransaction } from "../../domain/ledgerEntry";
+import { getCachedCompanyProfile } from "../../hooks/useCompanyProfile";
 
 export interface TallyPDFOptions {
   ledgerName?: string;
@@ -32,16 +33,35 @@ export function generateTallyPDF(options: TallyPDFOptions): jsPDF {
   const marginX = 10;
   const contentWidth = 190;
 
-  // Company Header (mirrors InvoicePDF.ts)
+  // Company header, from the saved profile (mirrors InvoicePDF.ts)
+  const company = getCachedCompanyProfile();
   doc.setFont("times", "bold");
   doc.setFontSize(18);
-  doc.text("SKANDA-INFIX", 105, 14, { align: "center" });
+  doc.text(company.name, 105, 14, { align: "center" });
   doc.setFontSize(12);
-  doc.text("BESTQUALITY", 105, 19, { align: "center" });
+  if (company.tagline) doc.text(company.tagline, 105, 19, { align: "center" });
   doc.setFont("times", "normal");
   doc.setFontSize(9);
-  doc.text("9/11, DEVAR COLONY, WORAIYUR, TRICHY-620003.", 105, 24, { align: "center" });
-  doc.text("Email: skandasurgicals22@gmail.com  |  GST: 33ESCPD8665J1ZI  |  CELL: 9344664199", 105, 28, { align: "center" });
+  doc.text(
+    [company.addressLine1, company.addressLine2, [company.city, company.pincode].filter(Boolean).join("-")]
+      .filter(Boolean)
+      .join(", "),
+    105,
+    24,
+    { align: "center" }
+  );
+  doc.text(
+    [
+      company.email ? `Email: ${company.email}` : "",
+      company.gstNo ? `GST: ${company.gstNo}` : "",
+      company.phone ? `CELL: ${company.phone}` : "",
+    ]
+      .filter(Boolean)
+      .join("  |  "),
+    105,
+    28,
+    { align: "center" }
+  );
 
   doc.setLineWidth(0.3);
   doc.line(marginX, 32, marginX + contentWidth, 32);
@@ -76,7 +96,8 @@ export function generateTallyPDF(options: TallyPDFOptions): jsPDF {
 
   const totalDebit = transactions.reduce((s, t) => s + (t.debit || 0), 0);
   const totalCredit = transactions.reduce((s, t) => s + (t.credit || 0), 0);
-  const closingBalance = totalCredit - totalDebit;
+  // Debtor ledgers close at debit - credit; a positive figure is owed to us (Dr).
+  const closingBalance = totalDebit - totalCredit;
 
   autoTable(doc, {
     startY: 53,
@@ -107,7 +128,7 @@ export function generateTallyPDF(options: TallyPDFOptions): jsPDF {
   doc.setFont("times", "bold");
   doc.setFontSize(10);
   doc.text(
-    `Closing Balance: Rs. ${formatCurrency(Math.abs(closingBalance))} ${closingBalance >= 0 ? "Cr" : "Dr"}`,
+    `Closing Balance: Rs. ${formatCurrency(Math.abs(closingBalance))} ${closingBalance >= 0 ? "Dr" : "Cr"}`,
     marginX + contentWidth,
     finalY + 8,
     { align: "right" }

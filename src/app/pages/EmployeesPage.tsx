@@ -19,7 +19,7 @@ import { KpiCard } from "../components/shared/KpiCard";
 import { EmployeeDetailOverlay } from "../components/shared/EmployeeDetailOverlay";
 import { motion, AnimatePresence } from "motion/react";
 import { useEmployees, addEmployee, updateEmployeePayroll, type Employee } from "../hooks/useEmployees";
-import { useMonthlyReports, creditSalary, payIncentive, type MonthlyReport } from "../hooks/useMonthlyReports";
+import { useMonthlyReports, creditSalary, payIncentive } from "../hooks/useMonthlyReports";
 import { ShimmerLoader } from "../components/shared/ShimmerLoader";
 import { Toaster, toast } from "sonner";
 import { useAuth } from "../context/AuthContext";

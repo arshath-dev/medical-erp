@@ -1,9 +1,7 @@
 import { useState } from "react";
 import {
   X,
-  User,
   Mail,
-  Phone,
   Calendar,
   Building2,
   DollarSign,
@@ -11,7 +9,6 @@ import {
   ShoppingCart,
   Percent,
   CheckCircle2,
-  Clock,
   ChevronDown,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";

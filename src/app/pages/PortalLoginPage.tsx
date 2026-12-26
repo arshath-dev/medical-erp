@@ -124,14 +124,12 @@ function PortalLoginPage({ portal }: PortalLoginPageProps) {
             </AppButton>
           </form>
 
+          {/* Accounts are issued, not self-served. An admin creates staff on
+              the Employees page, which also sets their salary and incentive.
+              A public sign-up form here handed anyone who found the URL a
+              working login to the company's books. */}
           <p className="text-center text-[13px] text-text-muted mt-6">
-            Don't have an account?{" "}
-            <Link
-              to={isAdminPortal ? "/admin-register" : "/register"}
-              className="text-primary hover:text-primary-hover transition-colors"
-            >
-              Create one
-            </Link>
+            Need access? Ask an administrator to create your account.
           </p>
 
           <p className="text-center text-[13px] text-text-muted mt-3">

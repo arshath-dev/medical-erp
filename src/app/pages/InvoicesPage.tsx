@@ -1,5 +1,5 @@
 import { useState, useCallback } from "react";
-import { Search, Filter, Download, FileText, ExternalLink, Share2, Eye, Loader2, CheckCircle2, Ban } from "lucide-react";
+import { Search, Filter, Download, FileText, ExternalLink, Eye, Loader2, CheckCircle2, Ban } from "lucide-react";
 import { StatusBadge } from "../components/shared/StatusBadge";
 import { AppButton } from "../components/shared/AppButton";
 import { InvoicePreviewModal } from "../components/shared/InvoicePreviewModal";
@@ -8,13 +8,15 @@ import type { InvoiceData } from "../components/shared/InvoicePDF";
 import { motion } from "motion/react";
 import { useAuth } from "../context/AuthContext";
 import { useInvoices, type Invoice } from "../hooks/useInvoices";
-import { recordInvoicePayment } from "../hooks/useTallyTransactions";
+import { useCompanyProfile } from "../hooks/useCompanyProfile";
+import { recordReceipt } from "../hooks/useTallyTransactions";
 import { cancelOrder } from "../hooks/useOrders";
 import { AppModal } from "../components/shared/AppModal";
 import { AppInput } from "../components/shared/AppInput";
 import { ShimmerLoader } from "../components/shared/ShimmerLoader";
 import { Toaster, toast } from "sonner";
 import { formatDate } from "../utils/dateFormat";
+import { formatINR, formatAmount } from "../utils/currency";
 
 const statusMap: Record<string, "success" | "warning" | "error" | "info"> = {
   Paid: "success",
@@ -28,6 +30,7 @@ export function InvoicesPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
   const { invoices, loading, refetch } = useInvoices(isAdmin ? undefined : user?.id);
+  const { profile: companyProfile } = useCompanyProfile();
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -42,8 +45,7 @@ export function InvoicesPage() {
     particulars: "",
     vchType: "Receipt",
     vchNo: "",
-    debit: "",
-    credit: "",
+    amount: "",
   });
   const [recordingPayment, setRecordingPayment] = useState(false);
 
@@ -53,13 +55,15 @@ export function InvoicesPage() {
   const filtered = invoices.filter(
     (inv) =>
       (statusFilter === "All" || inv.status === statusFilter) &&
-      (inv.id.toLowerCase().includes(search.toLowerCase()) ||
+      ((inv.invoiceNumber || inv.id).toLowerCase().includes(search.toLowerCase()) ||
         inv.invoiceSnapshot.hospitalName.toLowerCase().includes(search.toLowerCase()))
   );
 
   const buildInvoiceData = (invoice: Invoice): InvoiceData => {
     return {
-      invoiceNumber: invoice.id,
+      // Prefer the allocated voucher number; older invoices fall back to the
+      // document id until the ledger backfill assigns them one.
+      invoiceNumber: invoice.invoiceNumber || invoice.id,
       invoiceDate: invoice.invoiceDate,
       dueDate: invoice.dueDate,
       status: invoice.status,
@@ -67,6 +71,8 @@ export function InvoicesPage() {
       hospitalContact: invoice.invoiceSnapshot.hospitalContact,
       hospitalPhone: invoice.invoiceSnapshot.hospitalPhone,
       hospitalAddress: invoice.invoiceSnapshot.hospitalAddress,
+      hospitalGstNo: invoice.invoiceSnapshot.hospitalGstNo,
+      hospitalState: invoice.invoiceSnapshot.hospitalState,
       orderId: invoice.orderId,
       employeeName: invoice.employeeName,
       products: invoice.invoiceSnapshot.items.map((i) => ({
@@ -111,15 +117,20 @@ export function InvoicesPage() {
     openInvoiceInNewTab(buildInvoiceData(invoice));
   }, []);
 
+  const outstandingOf = (inv: Invoice) =>
+    Math.max(0, inv.invoiceSnapshot.grandTotal - (inv.amountPaid || 0));
+
   const openPaymentModal = (invoice: Invoice) => {
     setSelectedInvoiceForPayment(invoice);
     setPaymentForm({
       date: new Date().toISOString().split("T")[0],
-      particulars: `Payment received — ${invoice.invoiceSnapshot.hospitalName}`,
+      // Particulars names the bank or cash ledger the money landed in — that
+      // is what prints in the hospital's statement, so default to the
+      // company's bank rather than a generic sentence.
+      particulars: companyProfile.bankName || "Bank",
       vchType: "Receipt",
       vchNo: "",
-      debit: "",
-      credit: invoice.invoiceSnapshot.grandTotal.toString(),
+      amount: String(outstandingOf(invoice)),
     });
     setPaymentModalOpen(true);
   };
@@ -127,28 +138,42 @@ export function InvoicesPage() {
   const submitPayment = async () => {
     if (!selectedInvoiceForPayment || !user) return;
     if (!paymentForm.date || !paymentForm.particulars || !paymentForm.vchType) {
-      toast.error("Fill in Date, Particulars, and VCH Type.");
+      toast.error("Fill in Date, Received Into, and Voucher Type.");
       return;
     }
-    const debit = parseFloat(paymentForm.debit) || 0;
-    const credit = parseFloat(paymentForm.credit) || 0;
-    if (debit <= 0 && credit <= 0) {
-      toast.error("Enter a Debit or Credit amount.");
+    const amount = parseFloat(paymentForm.amount) || 0;
+    if (amount <= 0) {
+      toast.error("Enter the amount received.");
+      return;
+    }
+    const outstanding = outstandingOf(selectedInvoiceForPayment);
+    if (amount > outstanding) {
+      toast.error(`That is more than the ${formatINR(outstanding)} still outstanding.`);
       return;
     }
     setRecordingPayment(true);
     try {
-      await recordInvoicePayment(
+      const result = await recordReceipt(
         selectedInvoiceForPayment,
-        { date: paymentForm.date, particulars: paymentForm.particulars, vchType: paymentForm.vchType, vchNo: paymentForm.vchNo, debit, credit },
+        {
+          date: paymentForm.date,
+          particulars: paymentForm.particulars,
+          vchType: paymentForm.vchType,
+          vchNo: paymentForm.vchNo,
+          amount,
+        },
         user.id,
         user.name
       );
-      toast.success("Invoice marked Paid and transaction recorded!");
+      toast.success(
+        result.fullySettled
+          ? `Receipt ${result.vchNo} recorded — invoice fully settled.`
+          : `Receipt ${result.vchNo} recorded — ${formatINR(outstanding - amount)} still outstanding.`
+      );
       setPaymentModalOpen(false);
       await refetch();
     } catch (e: any) {
-      toast.error(e.message || "Failed to record payment");
+      toast.error(e.message || "Failed to record the receipt.");
     } finally {
       setRecordingPayment(false);
     }
@@ -228,7 +253,7 @@ export function InvoicesPage() {
               <table className="w-full min-w-[800px]">
                 <thead>
                   <tr className="border-b border-border bg-muted/30">
-
+                    <th className="text-left text-[13px] text-text-muted font-medium px-5 py-3">Invoice No.</th>
                     <th className="text-left text-[13px] text-text-muted font-medium px-5 py-3">Hospital</th>
                     <th className="text-right text-[13px] text-text-muted font-medium px-5 py-3">Total</th>
                     <th className="text-right text-[13px] text-text-muted font-medium px-5 py-3">Paid</th>
@@ -247,7 +272,9 @@ export function InvoicesPage() {
                       key={inv.id}
                       className="border-b border-border last:border-b-0 hover:bg-muted/30 transition-colors group"
                     >
-
+                      <td className="px-5 py-3.5 text-[13px] text-text-secondary font-mono whitespace-nowrap">
+                        {inv.invoiceNumber || <span className="text-text-muted italic font-sans">not numbered</span>}
+                      </td>
                       <td className="px-5 py-3.5 text-[14px] text-text-primary">{inv.invoiceSnapshot.hospitalName}</td>
                       <td className="px-5 py-3.5 text-[14px] text-text-primary font-medium text-right">₹{inv.invoiceSnapshot.grandTotal.toLocaleString("en-IN")}</td>
                       <td className="px-5 py-3.5 text-[14px] text-success font-medium text-right">₹{paid.toLocaleString("en-IN")}</td>
@@ -324,7 +351,9 @@ export function InvoicesPage() {
                         <FileText className="w-4.5 h-4.5 text-primary" />
                       </div>
                       <div>
-                        <p className="text-[14px] text-primary font-medium">Invoice</p>
+                        <p className="text-[14px] text-primary font-medium">
+                          {inv.invoiceNumber || "Invoice"}
+                        </p>
                       </div>
                     </div>
                     <StatusBadge label={inv.status} variant={statusMap[inv.status]} />
@@ -339,9 +368,9 @@ export function InvoicesPage() {
                   </div>
 
                   <div className="flex items-center gap-2 pt-1">
-                    {isAdmin && inv.status !== "Paid" && (
+                    {isAdmin && inv.status !== "Paid" && inv.status !== "Cancelled" && (
                       <AppButton variant="success" size="sm" className="flex-1" onClick={() => openPaymentModal(inv)}>
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Mark Paid
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Record Receipt
                       </AppButton>
                     )}
                     <AppButton variant="outline" size="sm" className="flex-1" onClick={() => handlePreview(inv)}>
@@ -376,37 +405,102 @@ export function InvoicesPage() {
         loading={false}
       />
 
-      {/* Mark Paid — Tally Transaction Entry Modal */}
-      <AppModal open={paymentModalOpen} onClose={() => setPaymentModalOpen(false)} title="Mark Invoice Paid">
-        <div className="space-y-4">
-          <div className="p-3 bg-muted/20 border border-border rounded-xl">
-            <div className="flex justify-between text-[13px]">
-              <span className="text-text-muted">Invoice Total</span>
-              <span className="font-medium text-text-primary">₹{selectedInvoiceForPayment?.invoiceSnapshot.grandTotal.toLocaleString("en-IN")}</span>
+      {/* Record Receipt — posts a credit to the hospital's ledger */}
+      <AppModal open={paymentModalOpen} onClose={() => !recordingPayment && setPaymentModalOpen(false)} title="Record Receipt">
+        {selectedInvoiceForPayment && (() => {
+          const inv = selectedInvoiceForPayment;
+          const total = inv.invoiceSnapshot.grandTotal;
+          const paid = inv.amountPaid || 0;
+          const outstanding = outstandingOf(inv);
+          const entered = parseFloat(paymentForm.amount) || 0;
+          const remaining = Math.max(0, outstanding - entered);
+
+          return (
+            <div className="space-y-4">
+              <div className="p-3 bg-muted/20 border border-border rounded-xl space-y-1.5">
+                <div className="flex justify-between text-[13px]">
+                  <span className="text-text-muted">{inv.invoiceNumber || "Invoice"} · {inv.invoiceSnapshot.hospitalName}</span>
+                </div>
+                <div className="flex justify-between text-[13px]">
+                  <span className="text-text-muted">Invoice total</span>
+                  <span className="font-medium text-text-primary">{formatINR(total)}</span>
+                </div>
+                {paid > 0 && (
+                  <div className="flex justify-between text-[13px]">
+                    <span className="text-text-muted">Already received</span>
+                    <span className="font-medium text-success">{formatINR(paid)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-[13px] pt-1.5 border-t border-border">
+                  <span className="text-text-muted">Outstanding</span>
+                  <span className="font-semibold text-warning">{formatINR(outstanding)}</span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-[13px] text-text-secondary">Amount Received (Rs.)</label>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentForm({ ...paymentForm, amount: String(outstanding) })}
+                    className="text-[12px] text-primary hover:underline cursor-pointer"
+                  >
+                    Full amount
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  max={outstanding}
+                  step="0.01"
+                  value={paymentForm.amount}
+                  onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })}
+                  className="w-full px-4 py-2.5 rounded-xl border border-border bg-card text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                />
+                {entered > 0 && entered < outstanding && (
+                  <p className="text-[12px] text-info">
+                    Part payment — {formatAmount(remaining)} will stay outstanding and the invoice remains open.
+                  </p>
+                )}
+                {entered > outstanding && (
+                  <p className="text-[12px] text-destructive">
+                    More than the outstanding balance of {formatAmount(outstanding)}.
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <AppInput label="Date" type="date" value={paymentForm.date} onChange={(e) => setPaymentForm({ ...paymentForm, date: e.target.value })} />
+                <AppInput label="Voucher Type" placeholder="Receipt" value={paymentForm.vchType} onChange={(e) => setPaymentForm({ ...paymentForm, vchType: e.target.value })} />
+              </div>
+
+              <AppInput
+                label="Received Into (bank / cash ledger)"
+                placeholder="e.g. IDBI 1619102000005623"
+                value={paymentForm.particulars}
+                onChange={(e) => setPaymentForm({ ...paymentForm, particulars: e.target.value })}
+              />
+              <p className="text-[12px] text-text-muted -mt-2">
+                This is what appears in the Particulars column of the hospital's statement.
+              </p>
+
+              <AppInput
+                label="Voucher No. (optional)"
+                placeholder="Leave blank to auto-number"
+                value={paymentForm.vchNo}
+                onChange={(e) => setPaymentForm({ ...paymentForm, vchNo: e.target.value })}
+              />
+
+              <div className="flex justify-end gap-3 pt-2">
+                <AppButton variant="ghost" onClick={() => setPaymentModalOpen(false)} disabled={recordingPayment}>Cancel</AppButton>
+                <AppButton onClick={submitPayment} disabled={recordingPayment || entered <= 0 || entered > outstanding}>
+                  {recordingPayment ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                  {recordingPayment ? "Saving..." : "Record Receipt"}
+                </AppButton>
+              </div>
             </div>
-          </div>
-
-          <p className="text-[12px] text-text-muted">Enter the accounting entry for this payment. It will be saved to the Tally Report.</p>
-
-          <div className="grid grid-cols-2 gap-4">
-            <AppInput label="Date" type="date" value={paymentForm.date} onChange={(e) => setPaymentForm({ ...paymentForm, date: e.target.value })} />
-            <AppInput label="VCH Type" placeholder="e.g., Receipt" value={paymentForm.vchType} onChange={(e) => setPaymentForm({ ...paymentForm, vchType: e.target.value })} />
-          </div>
-
-          <AppInput label="Particulars" placeholder="e.g., Cash" value={paymentForm.particulars} onChange={(e) => setPaymentForm({ ...paymentForm, particulars: e.target.value })} />
-
-          <AppInput label="VCH No." placeholder="e.g., 13" value={paymentForm.vchNo} onChange={(e) => setPaymentForm({ ...paymentForm, vchNo: e.target.value })} />
-
-          <div className="grid grid-cols-2 gap-4">
-            <AppInput label="Debit (₹)" placeholder="0.00" type="number" value={paymentForm.debit} onChange={(e) => setPaymentForm({ ...paymentForm, debit: e.target.value })} />
-            <AppInput label="Credit (₹)" placeholder="0.00" type="number" value={paymentForm.credit} onChange={(e) => setPaymentForm({ ...paymentForm, credit: e.target.value })} />
-          </div>
-
-          <div className="flex justify-end gap-3 pt-4">
-            <AppButton variant="ghost" onClick={() => setPaymentModalOpen(false)}>Cancel</AppButton>
-            <AppButton onClick={submitPayment} disabled={recordingPayment}>{recordingPayment ? "Saving..." : "Mark Paid"}</AppButton>
-          </div>
-        </div>
+          );
+        })()}
       </AppModal>
     </div>
   );

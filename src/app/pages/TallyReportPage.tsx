@@ -6,10 +6,7 @@ import { ShimmerLoader } from "../components/shared/ShimmerLoader";
 import { useTallyTransactions } from "../hooks/useTallyTransactions";
 import { downloadTallyPDF } from "../components/shared/TallyPDF";
 import { formatDate } from "../utils/dateFormat";
-
-function formatCurrency(val: number) {
-  return "₹" + val.toLocaleString("en-IN");
-}
+import { formatINR as formatCurrency } from "../utils/currency";
 
 export function TallyReportPage() {
   const { transactions, loading } = useTallyTransactions();
@@ -35,7 +32,10 @@ export function TallyReportPage() {
   const totals = useMemo(() => {
     const totalDebit = filtered.reduce((s, t) => s + (t.debit || 0), 0);
     const totalCredit = filtered.reduce((s, t) => s + (t.credit || 0), 0);
-    return { totalDebit, totalCredit, closingBalance: totalCredit - totalDebit };
+    // Sales debit the party and receipts credit it, so what the hospitals
+    // still owe is debit - credit. This was the wrong way round before, which
+    // reported a credit balance whenever the book was actually in debit.
+    return { totalDebit, totalCredit, closingBalance: totalDebit - totalCredit };
   }, [filtered]);
 
   const handleDownload = async () => {
@@ -142,7 +142,7 @@ export function TallyReportPage() {
                 </tr>
                 <tr className="bg-muted/20 font-semibold">
                   <td colSpan={5} className="px-5 py-3 text-[14px] text-text-primary text-right">Closing Balance</td>
-                  <td className="px-5 py-3 text-[14px] text-primary text-right">{formatCurrency(Math.abs(totals.closingBalance))} {totals.closingBalance >= 0 ? "Cr" : "Dr"}</td>
+                  <td className="px-5 py-3 text-[14px] text-primary text-right">{formatCurrency(Math.abs(totals.closingBalance))} {totals.closingBalance >= 0 ? "Dr" : "Cr"}</td>
                 </tr>
               </tfoot>
             )}

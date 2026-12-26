@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "motion/react";
 import {
   LayoutDashboard, Users, Package, Building2, ShoppingCart,
   FileText, BarChart3, Settings, UserCircle, PlusCircle,
-  ChevronLeft, ChevronRight, X
+  ChevronLeft, ChevronRight, X, Scale, BookOpen, LineChart
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { SidebarItem } from "./SidebarItem";
@@ -15,7 +15,10 @@ const adminNav = [
   { icon: Building2, label: "Hospitals", to: "/hospitals" },
   { icon: ShoppingCart, label: "Orders", to: "/orders" },
   { icon: FileText, label: "Invoices", to: "/invoices" },
+  { icon: Scale, label: "Accounting", to: "/accounting" },
+  { icon: BookOpen, label: "Hospital Ledger", to: "/ledger" },
   { icon: BarChart3, label: "Tally Report", to: "/reports" },
+  { icon: LineChart, label: "Analytics", to: "/analytics" },
   { icon: Settings, label: "Settings", to: "/settings" },
 ];
 
@@ -25,6 +28,7 @@ const employeeNav = [
   { icon: ShoppingCart, label: "My Orders", to: "/orders" },
   { icon: PlusCircle, label: "Create Order", to: "/orders/create" },
   { icon: FileText, label: "Invoices", to: "/invoices" },
+  { icon: BookOpen, label: "Hospital Ledger", to: "/ledger" },
   { icon: UserCircle, label: "Profile", to: "/profile" },
 ];
 

@@ -1,7 +1,8 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import {
   Search, Plus, MapPin, Phone, Building2, User,
-  Calendar, ShoppingCart, DollarSign, Clock, X, TrendingUp, Edit, Trash2, History
+  Calendar, ShoppingCart, DollarSign, Clock, X, TrendingUp, Edit, Trash2, History, BookOpen
 } from "lucide-react";
 import { AppButton } from "../components/shared/AppButton";
 import { AppModal } from "../components/shared/AppModal";
@@ -192,6 +193,9 @@ function HospitalDetailOverlay({ hospital, onClose }: { hospital: Hospital; onCl
 
         <div className="sticky bottom-0 bg-card/95 backdrop-blur-sm border-t border-border px-6 py-4 rounded-b-2xl shrink-0">
           <div className="flex items-center justify-end gap-3">
+            <Link to={`/ledger?hospital=${hospital.id}`} onClick={onClose}>
+              <AppButton variant="outline"><BookOpen className="w-4 h-4" /> View Ledger</AppButton>
+            </Link>
             <AppButton variant="ghost" onClick={onClose}>Close</AppButton>
           </div>
         </div>
@@ -208,7 +212,7 @@ export function HospitalsPage() {
   const [selectedHospital, setSelectedHospital] = useState<Hospital | null>(null);
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: "", contactPerson: "", city: "", type: "Multi-Specialty", contact: "", address: "", status: "Active" as "Active" | "Inactive" });
+  const [form, setForm] = useState({ name: "", contactPerson: "", city: "", type: "Multi-Specialty", contact: "", address: "", email: "", gstNo: "", state: "", pincode: "", status: "Active" as "Active" | "Inactive" });
 
   const isAdmin = user?.role === "admin";
 
@@ -222,14 +226,15 @@ export function HospitalsPage() {
     try {
       if (editingId) {
         await updateHospital(editingId, {
-          name: form.name, contactPerson: form.contactPerson, city: form.city, type: form.type, contact: form.contact, address: form.address, status: form.status
+          name: form.name, contactPerson: form.contactPerson, city: form.city, type: form.type, contact: form.contact, address: form.address,
+          email: form.email, gstNo: form.gstNo, state: form.state, pincode: form.pincode, status: form.status
         });
         toast.success("Hospital updated!");
       } else {
-        await addHospital({ name: form.name, contactPerson: form.contactPerson, city: form.city, type: form.type, contact: form.contact, address: form.address, status: form.status, addedBy: user!.id, addedByName: user?.name, createdAt: new Date().toISOString().split("T")[0] }, user!.id);
+        await addHospital({ name: form.name, contactPerson: form.contactPerson, city: form.city, type: form.type, contact: form.contact, address: form.address, email: form.email, gstNo: form.gstNo, state: form.state, pincode: form.pincode, status: form.status, addedBy: user!.id, addedByName: user?.name, createdAt: new Date().toISOString().split("T")[0] }, user!.id);
         toast.success("Hospital added!");
       }
-      setForm({ name: "", contactPerson: "", city: "", type: "Multi-Specialty", contact: "", address: "", status: "Active" });
+      setForm({ name: "", contactPerson: "", city: "", type: "Multi-Specialty", contact: "", address: "", email: "", gstNo: "", state: "", pincode: "", status: "Active" });
       setEditingId(null);
       setAddModalOpen(false);
       await refetch();
@@ -246,6 +251,10 @@ export function HospitalsPage() {
       type: hospital.type,
       contact: hospital.contact,
       address: hospital.address,
+      email: hospital.email || "",
+      gstNo: hospital.gstNo || "",
+      state: hospital.state || "",
+      pincode: hospital.pincode || "",
       status: hospital.status,
     });
     setAddModalOpen(true);
@@ -266,7 +275,7 @@ export function HospitalsPage() {
 
   const handleOpenModal = () => {
     setEditingId(null);
-    setForm({ name: "", contactPerson: "", city: "", type: "Multi-Specialty", contact: "", address: "", status: "Active" });
+    setForm({ name: "", contactPerson: "", city: "", type: "Multi-Specialty", contact: "", address: "", email: "", gstNo: "", state: "", pincode: "", status: "Active" });
     setAddModalOpen(true);
   };
 
@@ -350,6 +359,17 @@ export function HospitalsPage() {
           </div>
           <AppInput label="Contact Number" placeholder="+91 XXXXX XXXXX" value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} />
           <AppInput label="Address" placeholder="Full address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+
+          {/* Billing details — printed on the GST invoice and on the ledger
+              statement sent to this hospital. */}
+          <div className="grid grid-cols-2 gap-4">
+            <AppInput label="Pincode" placeholder="620018" value={form.pincode} onChange={(e) => setForm({ ...form, pincode: e.target.value })} />
+            <AppInput label="State" placeholder="Tamilnadu" value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <AppInput label="GSTIN" placeholder="33AAAAA0000A1Z5" value={form.gstNo} onChange={(e) => setForm({ ...form, gstNo: e.target.value })} />
+            <AppInput label="Email" type="email" placeholder="accounts@hospital.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+          </div>
           <div className="flex justify-end gap-3 pt-4">
             <AppButton variant="ghost" onClick={() => setAddModalOpen(false)}>Cancel</AppButton>
             <AppButton onClick={handleAddOrEdit} disabled={saving}><Building2 className="w-4 h-4" />{saving ? "Saving..." : (editingId ? "Save Changes" : "Add Hospital")}</AppButton>

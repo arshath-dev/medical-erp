@@ -19,14 +19,38 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    // Signed in AND known to the company.
+    //
+    // isAuthenticated() alone is not a staff check. Anyone can obtain a
+    // Firebase Auth account — the sign-up endpoint is public to the whole
+    // internet whatever the app's own pages do — and that account carries a
+    // valid request.auth. Until this gate existed, such a stranger could
+    // read every hospital, order, invoice and ledger row in the business.
+    //
+    // A users/{uid} document is created only by an admin, so requiring one
+    // is what actually separates staff from the world.
+    function isStaff() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
     // ── USERS COLLECTION ──
     match /users/{userId} {
-      allow read: if isAuthenticated();
-      // Self-registration (public /register and /admin-register pages) may
-      // create their own doc as either "employee" or "admin" — any number
-      // of admin accounts can be self-registered. Admins can create any doc.
+      allow read: if isStaff() || isOwner(userId);
+
+      // Self-registration may only ever create an EMPLOYEE.
+      //
+      // /admin-register is a public, unauthenticated page. While this rule
+      // also accepted role == 'admin', anyone who reached that URL on the
+      // deployed site could mint themselves a full administrator: read every
+      // hospital, invoice and payroll record, change products and the
+      // company letterhead, and run the Settings wipe. Granting admin is now
+      // something an existing admin does, which is what it always was in
+      // intent.
+      //
+      // To promote someone, an admin edits role on their users/{uid} doc.
       allow create: if isAdmin() ||
-        (isOwner(userId) && (request.resource.data.role == 'employee' || request.resource.data.role == 'admin'));
+        (isOwner(userId) && request.resource.data.role == 'employee');
       allow update, delete: if isAdmin();
     }
     
@@ -40,19 +64,26 @@ service cloud.firestore {
 
     // ── PRODUCTS COLLECTION ──
     match /products/{productId} {
-      allow read: if isAuthenticated();
+      allow read: if isStaff();
       allow write: if isAdmin();
     }
 
     // ── HOSPITALS COLLECTION ──
+    // Employees add and edit hospitals as part of their round; removing one
+    // would orphan its ledger and invoices, so that stays with an admin.
     match /hospitals/{hospitalId} {
-      allow read, write: if isAuthenticated();
+      allow read, create, update: if isStaff();
+      allow delete: if isAdmin();
     }
 
     // ── ORDERS COLLECTION (AND SUBCOLLECTIONS: orderItems) ──
     // The wildcard {document=**} covers direct order reads/writes plus subcollections.
+    // Deleting is admin-only. Ordinary billing never removes an order — a
+    // mistake is cancelled, which posts a Credit Note and leaves the record
+    // standing. Only the Settings reset deletes, and only an admin sees it.
     match /orders/{document=**} {
-      allow read, write: if isAuthenticated();
+      allow read, create, update: if isStaff();
+      allow delete: if isAdmin();
     }
 
     // ── ORDERITEMS COLLECTIONGROUP ──
@@ -61,26 +92,82 @@ service cloud.firestore {
     // reads (e.g. for product order history) will be denied even if the parent
     // orders/{document=**} rule allows it.
     match /{path=**}/orderItems/{itemId} {
-      allow read: if isAuthenticated();
+      allow read: if isStaff();
     }
 
     // ── INVOICES COLLECTION ──
     match /invoices/{invoiceId} {
-      allow read, write: if isAuthenticated();
+      allow read, create, update: if isStaff();
+      allow delete: if isAdmin();
     }
 
     // ── MONTHLY REPORTS COLLECTION ──
-    // Admins can read all. Employees can read their own reports.
-    // NOTE: For employee queries (where employeeId == uid), the rule checks each doc individually.
-    // This works correctly when the query filters by employeeId.
+    // Salary, incentive and adjustment history. The previous rule let every
+    // signed-in employee read — and rewrite — everyone else's pay, which the
+    // comment above it claimed was not the case.
+    //
+    // Billing creates and updates the biller'"'"'s own report from inside the
+    // order transaction, so an employee must be able to write a doc whose
+    // employeeId is their own uid. Crediting salary, paying incentive and
+    // applying adjustments are admin actions and are covered by isAdmin().
     match /monthlyReports/{reportId} {
-      allow read, write: if isAuthenticated();
+      // `resource == null` matters: the billing transaction reads this doc
+      // before the month'"'"'s first order has created it, and a rule that
+      // dereferences a missing document denies the read and fails the sale.
+      allow read: if isAdmin() || resource == null ||
+        resource.data.employeeId == request.auth.uid;
+      allow create: if isAdmin() || request.resource.data.employeeId == request.auth.uid;
+      allow update: if isAdmin() || resource.data.employeeId == request.auth.uid;
+      allow delete: if isAdmin();
     }
 
     // ── TALLY TRANSACTIONS COLLECTION ──
-    // Ledger entries created when an invoice is marked Paid.
+    // The party ledger: a Debit row per sale (written with the order), a
+    // Credit row per receipt, and a contra Credit Note on cancellation.
+    //
+    // Deletes are denied outright. A book of accounts is append-only — a
+    // mistake is corrected with a reversing entry, never by removing history,
+    // or statements already sent to hospitals stop reconciling.
     match /tallyTransactions/{transactionId} {
-      allow read, write: if isAuthenticated();
+      allow read: if isStaff();
+      allow create, update: if isStaff();
+      allow delete: if false;
+    }
+
+    // ── VOUCHER COUNTERS ──
+    // One doc per series + financial year, holding the last serial issued.
+    // Allocated inside the billing transaction, so any authenticated biller
+    // must be able to read and bump it. Never deleted: reusing a financial
+    // year's serials would duplicate invoice numbers.
+    match /counters/{counterId} {
+      allow read, create, update: if isStaff();
+      allow delete: if false;
+    }
+
+    // ── NOTIFICATIONS ──
+    // Delivered live over onSnapshot. Any signed-in user may raise one,
+    // because they are raised as a side effect of ordinary work — billing an
+    // order, recording a receipt, registering an account.
+    //
+    // Updates are restricted to the readBy array: marking something read is
+    // the only edit anyone makes, and without this an employee could rewrite
+    // the text of an alert an admin has not looked at yet.
+    match /notifications/{notificationId} {
+      allow read: if isStaff();
+      allow create: if isStaff();
+      allow update: if isStaff() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy']);
+      allow delete: if isAdmin();
+    }
+
+    // ── SETTINGS ──
+    // settings/company holds the letterhead printed on invoices and
+    // statements. Everyone needs to read it to generate a PDF; only an
+    // admin may change the company's own legal details.
+    match /settings/{docId} {
+      allow read: if isStaff();
+      allow write: if isAdmin();
+      allow delete: if false;
     }
   }
 }

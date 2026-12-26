@@ -30,3 +30,8 @@ dist-ssr
 .env.test.local
 .env.production.local
 .vercel
+
+# Local environment (Firebase web config)
+.env
+.env.local
+.env.*.local
