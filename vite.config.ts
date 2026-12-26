@@ -19,4 +19,21 @@ export default defineConfig({
 
   // File types to support raw imports. Never add .css, .tsx, or .ts files to this.
   assetsInclude: ['**/*.svg', '**/*.csv'],
+
+  build: {
+    rollupOptions: {
+      output: {
+        // Split the heavyweight libraries into their own chunks so they are
+        // cached across deploys and only fetched by the screens that use
+        // them: charts on the reports pages, jsPDF on invoicing and ledgers.
+        manualChunks: {
+          react: ['react', 'react-dom', 'react-router'],
+          firebase: ['firebase/app', 'firebase/auth', 'firebase/firestore'],
+          charts: ['recharts'],
+          pdf: ['jspdf', 'jspdf-autotable'],
+        },
+      },
+    },
+    chunkSizeWarningLimit: 900,
+  },
 })

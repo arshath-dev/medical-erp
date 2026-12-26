@@ -5,6 +5,8 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { logoDataUri } from "../../assets/logo";
+import { getCachedCompanyProfile } from "../../hooks/useCompanyProfile";
+import type { CompanyProfile } from "../../config/companyProfile";
 
 export interface InvoiceProduct {
   name: string;
@@ -29,10 +31,12 @@ export interface InvoiceProduct {
 }
 
 export interface InvoiceData {
+  /** Letterhead to print. Defaults to the saved company profile. */
+  company?: CompanyProfile;
   invoiceNumber: string;
   invoiceDate: string;
   dueDate: string;
-  status: "Paid" | "Partially Paid" | "Unpaid" | "Overdue";
+  status: "Paid" | "Partially Paid" | "Unpaid" | "Overdue" | "Cancelled";
   amountPaid?: number;
   paymentHistory?: { date: string, amount: number, method: string, note: string }[];
 
@@ -86,6 +90,13 @@ function formatCurrency(amount: number, noSymbol = false): string {
 }
 
 export function generateInvoicePDF(data: InvoiceData): jsPDF {
+  // Letterhead comes from the saved company profile rather than being baked
+  // into this file, so changing the address or GSTIN is a Settings edit.
+  const company = data.company || getCachedCompanyProfile();
+  const companyCityLine = [company.addressLine1, company.addressLine2, [company.city, company.pincode].filter(Boolean).join("-")]
+    .filter(Boolean)
+    .join(", ");
+
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   
   // Set default font to times for serif appearance
@@ -119,19 +130,19 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
   doc.setTextColor(0, 0, 0);
   doc.setFont("times", "bold");
   doc.setFontSize(18);
-  doc.text("SKANDA-INFIX", 105, 25, { align: "center" });
-  
+  doc.text(company.name, 105, 25, { align: "center" });
+
   doc.setFontSize(12);
-  doc.text("BESTQUALITY", 105, 30, { align: "center" });
+  if (company.tagline) doc.text(company.tagline, 105, 30, { align: "center" });
 
   doc.setFont("times", "normal");
   doc.setFontSize(9);
-  doc.text("9/11, DEVAR COLONY, WORAIYUR, TRICHY-620003.", 105, 35, { align: "center" });
-  doc.text("Email: skandasurgicals22@gmail.com", 105, 39, { align: "center" });
-  doc.text("CELL: 9344664199", 105, 43, { align: "center" });
+  doc.text(companyCityLine, 105, 35, { align: "center" });
+  if (company.email) doc.text(`Email: ${company.email}`, 105, 39, { align: "center" });
+  if (company.phone) doc.text(`CELL: ${company.phone}`, 105, 43, { align: "center" });
 
   // GST Info (Top Right)
-  doc.text("GST: 33ESCPD8665J1ZI", 196, 23, { align: "right" });
+  if (company.gstNo) doc.text(`GST: ${company.gstNo}`, 196, 23, { align: "right" });
 
   // Header bottom line
   doc.line(marginX, 48, 200, 48);
@@ -141,10 +152,12 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
   doc.setFont("times", "normal");
   doc.text("To,", 12, 52);
   doc.setFont("times", "bold");
-  doc.text(data.hospitalName || "MUKESH ARTHRO CARE HOSPITAL", 12, 56);
-  doc.text(data.hospitalAddress || "12, ANNAMALAI NAGAR, TRICHY-620018", 12, 60);
+  // No placeholder party here — printing another hospital's name on a blank
+  // invoice would be worse than printing nothing.
+  doc.text(data.hospitalName || "", 12, 56);
+  doc.text(doc.splitTextToSize(data.hospitalAddress || "", 84)[0] || "", 12, 60);
   doc.text(`GST NO: ${data.hospitalGstNo || ""}`, 12, 64);
-  doc.text(`State: ${data.hospitalState || "Tamilnadu"}`, 12, 68);
+  doc.text(`State: ${data.hospitalState || company.state || ""}`, 12, 68);
 
   // Grid separators
   doc.line(100, 48, 100, 75); // Vertical split
@@ -162,7 +175,7 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
   doc.setFont("times", "normal");
   doc.text(`InvoiceNo:`, 102, 52);
   doc.setFont("times", "bold");
-  doc.text(`${data.invoiceNumber || "06/26-27"}`, 120, 52);
+  doc.text(`${data.invoiceNumber || ""}`, 120, 52);
 
   // Convert any yyyy-mm-dd date to dd/mm/yyyy for display
   const toDisplayDate = (d: string | undefined): string => {
@@ -173,7 +186,7 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
   };
 
   doc.setFont("times", "normal");
-  doc.text(`Date ${toDisplayDate(data.invoiceDate) || "12/04/2026"}`, 180, 52, { align: "center" });
+  doc.text(`Date ${toDisplayDate(data.invoiceDate)}`, 180, 52, { align: "center" });
 
 
   doc.text(`Sales Man - ${data.employeeName || ""}`, 102, 58);
@@ -188,8 +201,15 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
   // 5. Bank Details Banner (y=75 to y=85)
   doc.setFont("times", "bold");
   doc.setFontSize(8);
-  doc.text("IOB ( CHINTHAMANIBRANCH)TRICHY", 105, 79, { align: "center" });
-  doc.text("A/CNO:137502000002294, IFSCCODE:IOBA0001375", 105, 83, { align: "center" });
+  doc.text(company.bankName || "", 105, 79, { align: "center" });
+  doc.text(
+    [company.bankAccountNo ? `A/C NO: ${company.bankAccountNo}` : "", company.bankIfsc ? `IFSC CODE: ${company.bankIfsc}` : ""]
+      .filter(Boolean)
+      .join(", "),
+    105,
+    83,
+    { align: "center" }
+  );
   doc.line(10, 85, 200, 85);
 
   // 6. Products Table (y=85)
@@ -198,7 +218,7 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
 
   const tableData = data.products.map((p, i) => [
     String(i + 1),
-    p.mfr || "Skanda",
+    p.mfr || "",
     p.name,
     p.pack || "",
     p.batchNo || "",
@@ -264,8 +284,8 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
 
   doc.setFontSize(8);
   doc.setFont("times", "bold");
-  doc.text("OurBank:137502000002294", 12, 245);
-  doc.text("IOBBANK(CHINTHAMANI-BRANCH)IOBA0001375", 55, 245);
+  doc.text(company.bankAccountNo ? `Our Bank: ${company.bankAccountNo}` : "", 12, 245);
+  doc.text([company.bankName, company.bankIfsc].filter(Boolean).join(" "), 55, 245);
   doc.text("Total", 110, 245);
   
   // Summing QTY
@@ -330,7 +350,7 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
   doc.setFontSize(8);
   doc.setFont("times", "bold");
   doc.text("For", 112, 252);
-  doc.text("SKANDA-INFIX BEST QUALITY", 120, 256);
+  doc.text([company.name, company.tagline].filter(Boolean).join(" "), 120, 256);
   doc.setFont("times", "normal");
   doc.text("Authorised Signatory", 135, 270, { align: "center" });
 

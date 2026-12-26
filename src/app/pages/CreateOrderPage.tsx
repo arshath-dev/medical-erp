@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Trash2, Plus, ShoppingCart, AlertCircle } from "lucide-react";
 import { AppButton } from "../components/shared/AppButton";
 import { useAuth } from "../context/AuthContext";

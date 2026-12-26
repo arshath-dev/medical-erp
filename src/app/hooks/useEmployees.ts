@@ -7,12 +7,13 @@ import {
     getDocs,
     doc,
     getDoc,
-    updateDoc,
     setDoc,
 } from "firebase/firestore";
 import { db } from "../config/firebase";
+import { notify } from "../services/notifications";
+import { AUDIENCE_ADMINS } from "../domain/notification";
 import { createUserWithEmailAndPassword, getAuth } from "firebase/auth";
-import { auth, firebaseConfig } from "../config/firebase";
+import { firebaseConfig } from "../config/firebase";
 import { initializeApp } from "firebase/app";
 
 export interface Employee {
@@ -103,6 +104,15 @@ export async function addEmployee(
         hospitalsCount: 0,
         effectiveFrom: new Date().toISOString().split("T")[0],
     });
+
+    notify({
+        type: "user.registered",
+        title: `Employee added · ${userData.name}`,
+        body: `${userData.email} can now sign in to the employee portal.`,
+        audience: AUDIENCE_ADMINS,
+        link: "/employees",
+    });
+
     return uid;
 }
 

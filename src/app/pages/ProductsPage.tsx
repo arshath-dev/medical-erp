@@ -8,7 +8,7 @@ import { useAuth } from "../context/AuthContext";
 import { motion, AnimatePresence } from "motion/react";
 import { ShimmerLoader } from "../components/shared/ShimmerLoader";
 import { useProducts, addProduct, updateProduct, deleteProduct, type Product } from "../hooks/useProducts";
-import { useProductOrderHistory, type ProductOrderEntry } from "../hooks/useProductOrders";
+import { useProductOrderHistory } from "../hooks/useProductOrders";
 import { formatDate } from "../utils/dateFormat";
 import { Toaster, toast } from "sonner";
 

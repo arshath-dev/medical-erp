@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useLocation } from "react-router";
-import { Bell, Menu, LogOut, User, ChevronRight } from "lucide-react";
+import { Menu, LogOut, User, ChevronRight } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useAuth } from "../../context/AuthContext";
+import { NotificationBell } from "./NotificationBell";
 
 const pageTitles: Record<string, string> = {
   "/": "Dashboard",
@@ -12,7 +13,10 @@ const pageTitles: Record<string, string> = {
   "/orders": "Orders",
   "/orders/create": "Create Order",
   "/invoices": "Invoices",
+  "/accounting": "Accounting",
+  "/ledger": "Hospital Ledger",
   "/reports": "Tally Report",
+  "/analytics": "Analytics",
   "/settings": "Settings",
   "/profile": "Profile",
 };
@@ -62,11 +66,7 @@ export function Header({ onMenuClick }: { onMenuClick: () => void }) {
       </div>
 
       <div className="flex items-center gap-3">
-        {/* Notification bell */}
-        <button className="relative w-9 h-9 rounded-xl flex items-center justify-center hover:bg-muted transition-colors cursor-pointer">
-          <Bell className="w-[18px] h-[18px] text-text-muted" />
-          <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-destructive rounded-full" />
-        </button>
+        <NotificationBell />
 
         {/* User dropdown */}
         <div className="relative">

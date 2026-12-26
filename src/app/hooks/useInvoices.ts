@@ -30,6 +30,9 @@ export interface InvoiceSnapshot {
     hospitalContact: string;
     hospitalPhone: string;
     hospitalAddress: string;
+    hospitalGstNo?: string;
+    hospitalState?: string;
+    hospitalEmail?: string;
     employeeName: string;
     items: InvoiceItem[];
     subtotal: number;
@@ -49,6 +52,16 @@ export interface PaymentRecord {
 
 export interface Invoice {
     id: string;
+    /**
+     * Human-readable voucher number, e.g. "SKI/746/26-27" — allocated from a
+     * financial-year series at billing time. Older invoices created before
+     * the series existed have none until the ledger backfill assigns one;
+     * fall back to the document id for display.
+     */
+    invoiceNumber?: string;
+    financialYear?: string;
+    /** Ledger row this invoice's sale was posted to. */
+    saleLedgerId?: string;
     orderId: string;
     hospitalId: string;
     employeeId: string;
@@ -64,6 +77,9 @@ export interface Invoice {
     amountPaid?: number;
     paymentHistory?: PaymentRecord[];
     tallyTransactionId?: string;
+    /** Every receipt posted against this invoice, in order. */
+    receiptLedgerIds?: string[];
+    cancelledAt?: string;
 }
 
 export function useInvoices(employeeId?: string) {

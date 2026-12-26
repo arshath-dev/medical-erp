@@ -7,9 +7,10 @@ import {
     addDoc,
     updateDoc,
     doc,
-    serverTimestamp,
 } from "firebase/firestore";
 import { db } from "../config/firebase";
+import { notify } from "../services/notifications";
+import { AUDIENCE_ADMINS } from "../domain/notification";
 
 export interface Hospital {
     id: string;
@@ -19,6 +20,11 @@ export interface Hospital {
     type: string;
     contactPerson: string;
     contact: string;
+    /** Billing details printed on invoices and ledger statements. */
+    email?: string;
+    gstNo?: string;
+    state?: string;
+    pincode?: string;
     status: "Active" | "Inactive";
     addedBy: string;
     addedByName?: string;
@@ -27,6 +33,7 @@ export interface Hospital {
     lifetimeTotalOrders: number;
     outstandingAmount: number;
     lastOrderDate: string;
+    lastPaymentDate?: string;
     createdAt: string;
 }
 
@@ -49,7 +56,7 @@ export function useHospitals() {
 }
 
 export async function addHospital(data: Omit<Hospital, "id" | "lifetimeRevenue" | "lifetimeProfit" | "lifetimeTotalOrders" | "outstandingAmount" | "lastOrderDate">, addedByUid: string) {
-    return addDoc(collection(db, "hospitals"), {
+    const ref = await addDoc(collection(db, "hospitals"), {
         ...data,
         addedBy: addedByUid,
         lifetimeRevenue: 0,
@@ -59,6 +66,18 @@ export async function addHospital(data: Omit<Hospital, "id" | "lifetimeRevenue" 
         lastOrderDate: null,
         createdAt: new Date().toISOString().split("T")[0],
     });
+
+    notify({
+        type: "hospital.added",
+        title: `Hospital added · ${data.name}`,
+        body: [data.city, data.type].filter(Boolean).join(" · ") || "New party in the directory.",
+        audience: AUDIENCE_ADMINS,
+        link: "/hospitals",
+        actorId: addedByUid,
+        actorName: data.addedByName || "",
+    });
+
+    return ref;
 }
 
 export async function updateHospital(id: string, data: Partial<Hospital>) {

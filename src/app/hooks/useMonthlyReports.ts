@@ -107,7 +107,9 @@ export async function applyAdjustment(
     currentAdjustments: Adjustment[],
     currentNetAdjustment: number
 ) {
-    const newAdj: Adjustment = { ...adjustment, appliedAt: new Date().toISOString() };
+    // appliedBy is taken from the acting user, not from the payload, so the
+    // audit trail cannot be spoofed by the caller.
+    const newAdj: Adjustment = { ...adjustment, appliedBy, appliedAt: new Date().toISOString() };
     const newNet = currentNetAdjustment + adjustment.amount;
     return updateDoc(doc(db, "monthlyReports", reportId), {
         adjustments: [...currentAdjustments, newAdj],

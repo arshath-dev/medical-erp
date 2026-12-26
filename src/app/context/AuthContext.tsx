@@ -16,6 +16,8 @@ import {
 } from "firebase/auth";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { auth, db } from "../config/firebase";
+import { notify } from "../services/notifications";
+import { AUDIENCE_ADMINS } from "../domain/notification";
 
 export type UserRole = "admin" | "employee";
 
@@ -38,7 +40,8 @@ interface AuthContextType {
   isAuthenticated: boolean;
 }
 
-const AuthContext = createContext<AuthContextType | null>(null);
+/** Exported so a harness or test can supply a value without Firebase Auth. */
+export const AuthContext = createContext<AuthContextType | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -137,6 +140,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       };
       await setDoc(doc(db, "users", cred.user.uid), newUser);
       setUser({ id: cred.user.uid, name: newUser.name, email: newUser.email, role: newUser.role });
+
+      notify({
+        type: "user.registered",
+        title: `New employee account · ${name}`,
+        body: `${email} registered through the public sign-up page.`,
+        audience: AUDIENCE_ADMINS,
+        link: "/employees",
+        actorId: cred.user.uid,
+        actorName: name,
+      });
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code;
       if (code === "auth/email-already-in-use") {
@@ -175,6 +188,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       };
       await setDoc(doc(db, "users", cred.user.uid), newUser);
       setUser({ id: cred.user.uid, name: newUser.name, email: newUser.email, role: newUser.role });
+
+      // Anyone who can reach /admin-register can grant themselves admin, so
+      // this is raised as critical: existing admins should see a new peer
+      // appear immediately rather than discover it later.
+      notify({
+        type: "user.registered",
+        severity: "critical",
+        title: `New ADMIN account · ${name}`,
+        body: `${email} self-registered with full admin access. Remove it if this was not expected.`,
+        audience: AUDIENCE_ADMINS,
+        link: "/employees",
+        actorId: cred.user.uid,
+        actorName: name,
+      });
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code;
       if (code === "auth/email-already-in-use") {
